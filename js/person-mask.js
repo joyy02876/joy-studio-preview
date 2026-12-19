@@ -1,5 +1,6 @@
 // On-device person segmentation with confidence and image-guided edge smoothing.
 let segmenterPromise;
+const imageResults=new WeakMap(),selectionResults=new WeakMap();
 const SIZE=192;
 const CLASSES={people:[1,2,3,4,5],face:[3],skin:[2,3],hair:[1],clothes:[4],background:[0]};
 async function getSegmenter() {
@@ -12,7 +13,11 @@ async function getSegmenter() {
   })().catch(e=>{segmenterPromise=null;throw e;});
   return segmenterPromise;
 }
-export async function segmentPerson(source) {
+export function segmentPerson(source) {
+  if(!imageResults.has(source))imageResults.set(source,runSegmentation(source).catch(e=>{imageResults.delete(source);throw e;}));
+  return imageResults.get(source);
+}
+async function runSegmentation(source) {
   const segmenter=await getSegmenter(),scale=Math.min(1,768/Math.max(source.width,source.height));
   const canvas=document.createElement('canvas');
   canvas.width=Math.max(1,Math.round(source.width*scale));canvas.height=Math.max(1,Math.round(source.height*scale));
@@ -28,6 +33,9 @@ export async function segmentPerson(source) {
   } finally {result.close();}
 }
 export function personSelection(seg,kind='people',point=null) {
+  let cached=selectionResults.get(seg);
+  if(!cached){cached=new Map();selectionResults.set(seg,cached);}
+  if(!point && cached.has(kind))return cached.get(kind).slice();
   const {labels,width,height}=seg,allowed=CLASSES[kind]||CLASSES.people,set=new Set(allowed);
   let component=null;
   if(point && kind==='people') {
@@ -72,5 +80,6 @@ export function personSelection(seg,kind='people',point=null) {
     }
     out[i]=Math.round(255*sum/weight);
   }
-  return out;
+  if(!point)cached.set(kind,out);
+  return out.slice();
 }

@@ -7,7 +7,7 @@ export const BUILTIN_RECIPES = [
 ];
 export function cleanRecipe(r) {
   return {id:String(r.id||''),name:String(r.name||'Recipe').trim().slice(0,48)||'Recipe',
-    format:['jpeg','raw','both'].includes(r.format)?r.format:'jpeg',
+    format:['jpeg','png','raw','both'].includes(r.format)?r.format:'jpeg',
     quality:Math.max(10,Math.min(100,Math.round(Number(r.quality)||92))),
     maxSize:Math.max(0,Math.min(12000,Math.round(Number(r.maxSize)||0))),
     suffix:String(r.suffix??'_joy').replace(/[\\/:*?"<>|]/g,'-').slice(0,24)};

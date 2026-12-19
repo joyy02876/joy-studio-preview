@@ -6,11 +6,11 @@
 <meta name="theme-color" content="#F4F0E8">
 <title>JOY STUDIO — Your photographs. Your workflow.</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2330271F'/%3E%3Ccircle cx='16' cy='16' r='7' fill='none' stroke='%238A674B' stroke-width='3'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="css/style.css?v=66">
-<link rel="stylesheet" href="css/redesign.css?v=66">
-<link rel="stylesheet" href="css/smartsort.css?v=66">
-<link rel="stylesheet" href="css/coach.css?v=66">
-<link rel="stylesheet" href="css/consistency.css?v=66">
+<link rel="stylesheet" href="css/style.css?v=67">
+<link rel="stylesheet" href="css/redesign.css?v=67">
+<link rel="stylesheet" href="css/smartsort.css?v=67">
+<link rel="stylesheet" href="css/coach.css?v=67">
+<link rel="stylesheet" href="css/consistency.css?v=67">
 <script>
 /* Appearance, display mode and canvas background before first paint. Mirrors js/app.js. */
 (function () {
@@ -29,8 +29,8 @@
     if (['light', 'dark', 'system'].indexOf(pref) < 0) pref = 'system';
     var dark = pref === 'dark' || (pref === 'system' && window.matchMedia
       && window.matchMedia('(prefers-color-scheme: dark)').matches);
-    var canvas = read('joy.canvasbg.v1', 'dark');
-    if (['dark', 'light', 'grey'].indexOf(canvas) < 0) canvas = 'dark';
+    var canvas = read('joy.canvasbg.v1', 'theme');
+    if (['dark', 'light', 'grey', 'theme'].indexOf(canvas) < 0) canvas = 'theme';
     document.documentElement.dataset.theme = theme;
     document.documentElement.dataset.mode = dark ? 'dark' : 'light';
     document.documentElement.dataset.canvas = canvas;
@@ -45,7 +45,7 @@
   } catch (e) {
     document.documentElement.dataset.theme = 'atelier';
     document.documentElement.dataset.mode = 'light';
-    document.documentElement.dataset.canvas = 'dark';
+    document.documentElement.dataset.canvas = 'theme';
   }
 })();
 </script>
@@ -242,7 +242,7 @@
           <button class="tbtn" id="cull-delete-all">Delete all in Cull…</button>
         </div>
         <div class="grid" id="grid"></div>
-        <div class="hintbar">
+        <details class="shortcut-disclosure"><summary aria-label="Keyboard shortcuts">⌨ <span>Shortcuts</span></summary><div class="hintbar">
           <span><kbd>P</kbd> <span data-i18n="hint.pick">pick</span></span>
           <span><kbd>X</kbd> <span data-i18n="hint.reject">reject</span></span>
           <span><kbd>U</kbd> <span data-i18n="hint.unmark">unmark</span></span>
@@ -258,7 +258,7 @@
           <span><kbd>Shift</kbd><kbd>1–5</kbd> <span data-i18n="hint.labels">color label</span></span>
           <span><kbd>B</kbd> <span data-i18n="hint.back">back</span></span>
           <span><kbd>F</kbd> <span data-i18n="hint.view">view</span></span>
-        </div>
+        </div></details>
               <div id="ss-root" class="ss-root" hidden></div>
       </section>
 
@@ -287,7 +287,6 @@
           <aside class="set-nav" id="set-nav" aria-label="Settings sections">
             <button type="button" class="set-nav-item active" data-setsec="appearance" data-i18n="settings.appearance">Appearance</button>
             <button type="button" class="set-nav-item" data-setsec="workspace" data-i18n="settings.workspace">Workspace</button>
-            <button type="button" class="set-nav-item" data-setsec="colour" data-i18n="settings.colour">Colour</button>
             <button type="button" class="set-nav-item" data-setsec="guidance" data-i18n="settings.guidance">Guidance</button>
             <button type="button" class="set-nav-item" data-setsec="import" data-i18n="settings.import">Import</button>
             <button type="button" class="set-nav-item" data-setsec="export" data-i18n="settings.export">Export</button>
@@ -375,7 +374,7 @@
               <div class="crop-tools-head">
                 <span data-i18n="crop.groupTitle">Crop &amp; Geometry</span>
                 <button class="icon-tool sm" id="btn-crop" type="button" data-i18n-title="editor.cropTitle" aria-label="Crop">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v14h14M3 7h14v14"/></svg>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v14h14M3 7h14v14"/></svg><span>Crop</span>
                 </button>
               </div>
               <div class="crop-bar" id="crop-bar" hidden>
@@ -420,7 +419,7 @@
                 <label class="switch crop-lock"><span data-i18n="crop.lock">Lock aspect</span><input type="checkbox" id="geom-lock" checked></label>
               </div>
             </div>
-            <div class="panel-foot" data-i18n-html="panel.footHtml">Double-click = reset · <kbd>Shift</kbd> = fine</div>
+            <details class="panel-foot shortcut-disclosure"><summary aria-label="Editing shortcuts">⌨</summary><span>Double-click to reset · <kbd>Shift</kbd> for fine adjustment</span></details>
           </aside>
         </div>
         <div class="dev-empty" id="dev-empty" hidden>
@@ -660,6 +659,6 @@
 <div id="toast" role="status" aria-live="polite"></div>
 <div class="ctxmenu" id="ctxmenu" hidden role="menu"></div>
 
-<script type="module" src="js/app.js?v=66"></script>
+<script type="module" src="js/app.js?v=67"></script>
 </body>
 </html>

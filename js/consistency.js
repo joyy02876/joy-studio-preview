@@ -4,12 +4,12 @@
    a Worker on the user's own rendered pixels; local by default. An optional
    external endpoint is called only after an explicit consent dialog, and the
    key lives in sessionStorage only. */
-import { t } from './i18n.js?v=66';
+import { t } from './i18n.js?v=67';
 import {
   imageStats, classifyLighting, suggestReference, planCorrections,
   normalizeRemoteConsistency, CONSISTENCY_VERSION, CONSISTENCY_FIELDS, FIELD_RANGE, formatFieldValue,
   LIGHTING_CLASSES,
-} from './consistency-engine.js?v=66';
+} from './consistency-engine.js?v=67';
 
 const PROVIDER_KEY = 'joy.cs.provider.v1';
 const KEY_SESSION = 'joy.cs.key';
@@ -73,7 +73,7 @@ function getWorker() {
   if (cs.workerBroken) return null;
   if (cs.worker) return cs.worker;
   try {
-    const w = new Worker(new URL('./consistency-worker.js?v=66', import.meta.url), { type: 'module' });
+    const w = new Worker(new URL('./consistency-worker.js?v=67', import.meta.url), { type: 'module' });
     w.onmessage = (e) => {
       const { id, results, error } = e.data || {};
       const p = cs.wpending.get(id);

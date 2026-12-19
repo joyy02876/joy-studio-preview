@@ -18,7 +18,7 @@ export function designTheme(prompt,previous={}) {
     /bold|bright|sharp|angular/.test(text)?'bold':/soft|rounded|gentle|pastel|cozy/.test(text)?'soft':'clean';
   return {...previous,name:'Your Own Creation',world:'custom',hue,accentHue,finish,
     neutral:/\b(gray|grey|neutral|monochrome)\b/.test(text),
-    pet:/\bowl\b/.test(text)?'owl':/\bcat\b/.test(text)?'cat':previous.pet||'cat',
+    pet:/\bowl\b/.test(text)?'owl':/\bdog\b/.test(text)?'dog':/\bcat\b/.test(text)?'cat':previous.pet||'cat',
     dark:/\b(dark|night|midnight)\b/.test(text)?true:/\b(light|daylight)\b/.test(text)?false:!!previous.dark};
 }
 export function readCreation() {
@@ -54,14 +54,14 @@ export async function designThemeWithAssistant(prompt,previous) {
   try {
     if(await model.availability()!=='available')return {theme:fallback,source:'local designer'};
     session=await model.create();
-    const result=await session.prompt('Return JSON for a photo editor appearance. Use hue and accentHue (0-360), finish (clean, soft, bold, ornate), dark (boolean), neutral (boolean), pet (cat or owl). Description: '+String(prompt).slice(0,500));
+    const result=await session.prompt('Return JSON for a photo editor appearance. Use hue and accentHue (0-360), finish (clean, soft, bold, ornate), dark (boolean), neutral (boolean), pet (cat, owl or dog). Description: '+String(prompt).slice(0,500));
     const j=JSON.parse(result.match(/\{[\s\S]*\}/)?.[0]||'{}');
     if(!Number.isFinite(j.hue))throw new Error('Invalid palette');
     return {theme:{...fallback,hue:Math.max(0,Math.min(360,j.hue)),
       accentHue:Number.isFinite(j.accentHue)?Math.max(0,Math.min(360,j.accentHue)):fallback.accentHue,
       finish:finishes.includes(j.finish)?j.finish:fallback.finish,
       dark:typeof j.dark==='boolean'?j.dark:fallback.dark,neutral:typeof j.neutral==='boolean'?j.neutral:fallback.neutral,
-      pet:j.pet==='owl'?'owl':j.pet==='cat'?'cat':fallback.pet},source:'on-device model'};
+      pet:['cat','owl','dog'].includes(j.pet)?j.pet:fallback.pet},source:'on-device model'};
   } catch {return {theme:fallback,source:'local designer'};}
   finally {session?.destroy?.();}
 }
