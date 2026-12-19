@@ -1,7 +1,7 @@
 // On-device seeded region selection. The mask is a soft, connected colour region.
 export const MASK_SIZE = 96;
 const clamp = (v,a,b) => Math.max(a,Math.min(b,v));
-export function selectRegion(rgba, width, height, sx, sy, tolerance = 55) {
+export function selectRegion(rgba, width, height, sx, sy, tolerance = 30) {
   if (width < 2 || height < 2 || rgba.length !== width*height*4) throw new Error('Invalid image');
   const x = clamp(Math.round(sx*(width-1)),0,width-1), y = clamp(Math.round(sy*(height-1)),0,height-1);
   const seed = y*width+x, at = seed*4, rgb = [rgba[at],rgba[at+1],rgba[at+2]];
@@ -68,7 +68,7 @@ export function validMask(m) {
     contrast:clamp(Number(m.contrast)||0,-100,100), highlights:clamp(Number(m.highlights)||0,-100,100),
     shadows:clamp(Number(m.shadows)||0,-100,100), saturation:clamp(Number(m.saturation)||0,-100,100),
     invert:!!m.invert, x:clamp(Number(m.x)||0,0,1), y:clamp(Number(m.y)||0,0,1),
-    tolerance:clamp(Number(m.tolerance)||55,10,150) };
+    tolerance:clamp(Number(m.tolerance)||30,10,150) };
 }
 export function maskCanvas(mask, orientation=0, crop={x:0,y:0,w:1,h:1}) {
   const bytes=decodeMask(mask.data), size=Math.round(Math.sqrt(bytes.length));
@@ -112,6 +112,18 @@ export function paintMask(data,x,y,radius,aspect=1,erase=false) {
     if(d>=1) continue;
     const t=clamp((1-d)/0.35,0,1),a=t*t*(3-2*t),k=j*n+i;
     bytes[k]=Math.round(erase?bytes[k]*(1-a):bytes[k]+(255-bytes[k])*a);
+  }
+  return encodeMask(bytes);
+}
+
+// Preserve an existing selection when the image orientation changes.
+export function rotateMask(data,turns) {
+  let bytes=decodeMask(data),n=Math.round(Math.sqrt(bytes.length));
+  const q=((Math.round(turns)%4)+4)%4;
+  for(let r=0;r<q;r++) {
+    const next=new Uint8Array(bytes.length);
+    for(let y=0;y<n;y++)for(let x=0;x<n;x++)next[x*n+(n-1-y)]=bytes[y*n+x];
+    bytes=next;
   }
   return encodeMask(bytes);
 }

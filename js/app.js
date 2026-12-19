@@ -1,38 +1,38 @@
-import {estimateHorizon} from './horizon.js';
-import {designThemeWithAssistant,readCreation,saveCreation,applyCreation} from './theme-studio.js';
-import {initCompanion} from './companion.js';
+import {estimateHorizon} from './horizon.js?v=65';
+import {designThemeWithAssistant,readCreation,saveCreation,applyCreation} from './theme-studio.js?v=65';
+import {initCompanion} from './companion.js?v=65';
 let companion=null;
 import {decodeRaw} from './raw-decode.js';
-import { segmentPerson, personSelection } from './person-mask.js';
+import { segmentPerson, personSelection } from './person-mask.js?v=65';
 import { photoHash } from './similar-photos.js';
-import { buildSimilarityGroups } from './smartsort-engine.js?v=64';
+import { buildSimilarityGroups } from './smartsort-engine.js?v=65';
 import { suggestPresets } from './preset-suggestions.js';
-import { MASK_SIZE, selectRegion, suggestSeed, encodeMask, validMask, maskCanvas, paintMask } from './local-mask.js';
+import { MASK_SIZE, selectRegion, suggestSeed, encodeMask, validMask, maskCanvas, paintMask, rotateMask } from './local-mask.js?v=65';
 import { BUILTIN_RECIPES, cleanRecipe, exportDimensions } from './export-recipes.js';
 import { suggestLight } from './auto-light.js';
-import { Renderer, Renderer2D, webgl2Available, shaderExcerpt } from './gl.js?v=64';
-import { createSlider } from './sliders.js?v=64';
-import { parsePresetXmp, buildPresetXmp, ratingXmp, HSL_CHANNELS } from './xmp.js?v=64';
-import { t, getLang, setLang, applyI18n } from './i18n.js?v=64';
+import { Renderer, Renderer2D, webgl2Available, shaderExcerpt } from './gl.js?v=65';
+import { createSlider } from './sliders.js?v=65';
+import { parsePresetXmp, buildPresetXmp, ratingXmp, HSL_CHANNELS } from './xmp.js?v=65';
+import { t, getLang, setLang, applyI18n } from './i18n.js?v=65';
 const tN = (key, n, vars = {}) => t(n === 1 ? `${key}One` : key, { n, ...vars });
 import {
   listLocal, getLocal, putLocal, importFile, failedImportRecord, isSupported, canUseFs, listFolders, putFolder, removeFolderLocal,
   getCachedThumb, putCachedThumb, clearPhotos, clearThumbs, listDirectory, walkProject, findSidecar,
   ensurePermission, permissionState, verifyCopy, storageEstimate, removeLocal,
-} from './library.js?v=64';
-import { createWheel } from './wheels.js?v=64';
-import { CloudAccount } from './account.js?v=64';
-import { initSmartSort, openSmart, closeSmart, isSmartOpen, rerenderSmartSort } from './smartsort.js?v=64';
-import * as adaptive from './adaptive.js?v=64';
+} from './library.js?v=65';
+import { createWheel } from './wheels.js?v=65';
+import { CloudAccount } from './account.js?v=65';
+import { initSmartSort, openSmart, closeSmart, isSmartOpen, rerenderSmartSort } from './smartsort.js?v=65';
+import * as adaptive from './adaptive.js?v=65';
 import {
   initPhotoCoach, onPhotoChange, onLeaveEdit, openCoach, closeCoach, toggleCoach, isCoachOpen,
   getCoachCounts, rerenderCoach, guidancePaneHTML, bindGuidancePane,
-} from './coach.js?v=64';
-import { mergeCoachFields } from './coach-engine.js?v=64';
-import { initConsistency, openConsistency, getConsistencySnapshot } from './consistency.js?v=64';
-import { mergeConsistencyFields } from './consistency-engine.js?v=64';
-import { PROFILE_LEGACY, PROFILE_STUDIO, PROFILE_PREF_KEY, normalizeProfile, profileFor } from './colour-profile.js?v=64';
-import * as rawdiag from './rawdiag.js?v=64';
+} from './coach.js?v=65';
+import { mergeCoachFields } from './coach-engine.js?v=65';
+import { initConsistency, openConsistency, getConsistencySnapshot } from './consistency.js?v=65';
+import { mergeConsistencyFields } from './consistency-engine.js?v=65';
+import { PROFILE_LEGACY, PROFILE_STUDIO, PROFILE_PREF_KEY, normalizeProfile, profileFor } from './colour-profile.js?v=65';
+import * as rawdiag from './rawdiag.js?v=65';
 
 const HSL_KEYS = HSL_CHANNELS.map(([key]) => key);
 const GRADES = ['shadows', 'midtones', 'highlights', 'global'];
@@ -1367,16 +1367,35 @@ function use2DForExport() {
   return rendererMode === '2d' || compatRequested() || !webgl2Available();
 }
 
+let maskRenderer=null,maskRenderCanvas=null,maskRenderSource=null;
+function renderMaskPass(img,params,w,h) {
+  if(!use2DForExport()) {
+    try {
+      if(maskRenderer?.lost) {maskRenderer=null;maskRenderCanvas=null;maskRenderSource=null;}
+      if(!maskRenderer) {
+        maskRenderCanvas=document.createElement('canvas');
+        maskRenderer=new Renderer(maskRenderCanvas);
+      }
+      maskRenderer.resize(w,h);
+      if(maskRenderSource!==img) {maskRenderer.setImage(img);maskRenderSource=img;}
+      maskRenderer.setParams(params);maskRenderer.setBypass(false);maskRenderer.render();
+      return maskRenderCanvas;
+    } catch(err) {
+      console.warn('Mask graphics fallback',err);
+      maskRenderer=null;maskRenderCanvas=null;maskRenderSource=null;
+    }
+  }
+  return Renderer2D.renderTo(img,params,w,h);
+}
 function renderToCompat(img, params, w, h, bypass = false) {
   if (!params.mask || bypass) return renderUnmasked(img, params, w, h, bypass);
   const { mask, extraMasks=[], ...plain } = params;
-  const out = renderUnmasked(img, plain, w, h);
+  const out = renderMaskPass(img, plain, w, h);
   // WebGL canvases cannot be reused for 2D composition.
   const result=document.createElement('canvas');result.width=w;result.height=h;
   const rc=result.getContext('2d');rc.drawImage(out,0,0);
-  out.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
   for(const m of [mask,...extraMasks].filter(Boolean)) {
-    const local=renderUnmasked(img,{...plain,
+    const local=renderMaskPass(img,{...plain,
       ev:clamp(plain.ev+m.exposure,-4,4),
       saturation:clamp(plain.saturation+m.saturation/100,-1,1),
       contrast:clamp(plain.contrast+(m.contrast||0)/100,-1,1),
@@ -1387,7 +1406,6 @@ function renderToCompat(img, params, w, h, bypass = false) {
     lc.globalCompositeOperation='destination-in';
     lc.drawImage(maskCanvas(m,params.maskOrientation,params.maskCrop),0,0,w,h);
     rc.drawImage(layer,0,0);
-    local.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
   }
   return result;
 }
@@ -2642,6 +2660,7 @@ function zoomAt(sc, e) {
 /* ------------------------------------------------------------- modal + save */
 let modalCleanup=null;
 function openModal(html) {
+  els.modal.classList.remove('theme-designer-open');
   if(modalCleanup){const fn=modalCleanup;modalCleanup=null;fn();}
   els.modalBox.innerHTML = html;
   els.modal.hidden = false;
@@ -2649,6 +2668,7 @@ function openModal(html) {
 
 function closeModal() {
   if (finalize.busy) return;
+  els.modal.classList.remove('theme-designer-open');
   if(modalCleanup){const fn=modalCleanup;modalCleanup=null;fn();}
   els.modal.hidden = true;
   els.modalBox.innerHTML = '';
@@ -10101,13 +10121,15 @@ const CANVASBG_KEY = 'joy.canvasbg.v1';
 const SIDEBAR_KEY = 'joy.sidebar.v1';
 const WSNAME_KEY = 'joy.wsname.v1';
 const OB_KEY = 'joy.onboard.v1';
-const THEMES = ['atelier', 'studio', 'creation'];
+const THEMES = ['atelier', 'studio', 'purple', 'creation'];
+const PURPLE_THEME={name:'Amethyst Purple',hue:267,accentHue:280,pet:'cat',world:'purple',dark:true};
 let creation=readCreation();
 const MODES = ['light', 'dark', 'system'];
 const CANVAS_BGS = ['dark', 'light', 'grey'];
 const THEME_COLORS = {
   atelier: { light: '#F4F0E8', dark: '#17130F' },
   studio: { light: '#EEF1F6', dark: '#0b0c0e' },
+  purple: {light:'#f0e9fa',dark:'#21152e'},
   creation: { light: '#EFEAE2', dark: '#121110' },
 };
 const darkMq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
@@ -10145,7 +10167,7 @@ function applyTheme(name, { persist = true } = {}) {
   const theme = name==='darkroom'?'creation':THEMES.includes(name) ? name : 'atelier';
   const prev = document.documentElement.dataset.theme;
   document.documentElement.dataset.theme = theme;
-  applyCreation(creation,theme==='creation',document.documentElement.dataset.mode||currentMode());
+  applyCreation(theme==='purple'?PURPLE_THEME:creation,['purple','creation'].includes(theme),document.documentElement.dataset.mode||currentMode());
   companion?.update();
   if (prev && prev !== theme) {
     document.documentElement.classList.add('theme-fade');
@@ -10165,7 +10187,7 @@ function applyTheme(name, { persist = true } = {}) {
 function applyMode(pref, { persist = true } = {}) {
   const p = MODES.includes(pref) ? pref : 'system';
   document.documentElement.dataset.mode = resolvedMode(p);
-  applyCreation(creation,currentTheme()==='creation',document.documentElement.dataset.mode);
+  applyCreation(currentTheme()==='purple'?PURPLE_THEME:creation,['purple','creation'].includes(currentTheme()),document.documentElement.dataset.mode);
   if (persist) { try { localStorage.setItem(MODE_KEY, JSON.stringify(p)); } catch { /* private mode */ } }
   syncMetaColor();
   syncSettingsButtons();
@@ -10179,7 +10201,7 @@ function syncSettingsButtons() {
   const theme = currentTheme();
   const pref = modePref();
   const mode = resolvedMode();
-  const themeName=theme==='creation'?'Your Own Creation':t(`theme.${theme}`);
+  const themeName=theme==='creation'?'Your Own Creation':theme==='purple'?'Amethyst Purple':t(`theme.${theme}`);
   const modeKey = pref === 'light' ? 'settings.modeLight' : pref === 'dark' ? 'settings.modeDark' : 'settings.modeSystem';
   const label = `${t('settings.title')} · ${themeName} · ${t(modeKey)}`;
   for (const b of [els.btnSettings, els.mSettings]) {
@@ -10246,8 +10268,8 @@ const tpHTML = (theme) => `<span class="tp" data-theme="${theme}"><span class="t
 function themeCardHTML(active) {
   return THEMES.map((id) => `<button type="button" class="theme-card${id === active ? ' on' : ''}" data-theme-choice="${id}" aria-pressed="${id === active}">
     ${tpHTML(id)}
-    <span class="tc-name">${id==='creation'?'Your Own Creation':t(`theme.${id}`)}</span>
-    <span class="tc-desc">${id==='creation'?'Design your own world':t(`theme.${id}Desc`)}</span>
+    <span class="tc-name">${id==='creation'?'Your Own Creation':id==='purple'?'Amethyst Purple':t(`theme.${id}`)}</span>
+    <span class="tc-desc">${id==='creation'?'Design your own world':id==='purple'?'Soft violet and lavender':t(`theme.${id}Desc`)}</span>
   </button>`).join('');
 }
 
@@ -10370,7 +10392,7 @@ function renderHome() {
       </div>
       <div class="home-tools" role="group" aria-label="${esc(t('home.quickSettings'))}">
         <button type="button" class="home-tool" data-act="cycle-theme" title="${esc(t('home.appearanceHint'))}">
-          <span class="home-tool-dot" aria-hidden="true"></span>${esc(currentTheme()==='creation'?'Your Own Creation':t(`theme.${currentTheme()}`))}
+          <span class="home-tool-dot" aria-hidden="true"></span>${esc(currentTheme()==='creation'?'Your Own Creation':currentTheme()==='purple'?'Amethyst Purple':t(`theme.${currentTheme()}`))}
         </button>
         <button type="button" class="home-tool" data-act="language" title="${esc(t('lang.switch'))}">${getLang().toUpperCase()}</button>
         <button type="button" class="home-tool" data-act="help" title="${esc(t('help.title'))}" aria-label="${esc(t('help.title'))}">?</button>
@@ -10454,7 +10476,7 @@ function homeAct(act, el) {
       const next = THEMES[(THEMES.indexOf(currentTheme()) + 1) % THEMES.length];
       applyTheme(next);
       renderHome();
-      toast(t('theme.cycleToast', { name: next==='creation'?'Your Own Creation':t(`theme.${next}`) }));
+      toast(t('theme.cycleToast', { name: next==='creation'?'Your Own Creation':next==='purple'?'Amethyst Purple':t(`theme.${next}`) }));
       break;
     }
     case 'language':
@@ -12152,16 +12174,27 @@ function openSubjectMask(index=0) {
   catch { toast('This preview cannot be analyzed.'); return; }
   const seed = suggestSeed(pixels,size,size);
   const masks=[edit.mask,...edit.extraMasks].filter(Boolean), existing=index>=0?masks[index]:null;
-  let draft = existing && existing.orientation === orientationOf(edit) ? {...existing}
-    : {...seed,tolerance:55,exposure:.35,saturation:0,invert:false,orientation:orientationOf(edit)};
+  let draft = existing ? {...existing}
+    : {...seed,tolerance:30,exposure:.35,saturation:0,invert:false,orientation:orientationOf(edit)};
+  if(existing && existing.orientation!==orientationOf(edit)) {
+    const turns=(orientationOf(edit)-existing.orientation+4)%4;
+    draft.data=rotateMask(existing.data,turns);
+    for(let i=0;i<turns;i++) [draft.x,draft.y]=[1-draft.y,draft.x];
+    draft.orientation=orientationOf(edit);
+  }
   openModal(`<h3>Subject mask</h3>
     <p class="mnote">Select people or a body area automatically. Click a person to isolate their connected selection. The green overlay shows the mask.</p>
     <div class="mask-options" id="mask-semantic">
       ${[['people','People'],['face','Face'],['skin','Skin'],['hair','Hair'],['clothes','Clothes'],['background','Background']].map(([k,n])=>`<button class="tbtn" data-person="${k}">${n}</button>`).join('')}
     </div><p class="mnote" id="mask-status" role="status">Choose an automatic selection or use the colour picker.</p>
+    <div class="mask-options" role="group" aria-label="Mask preview">
+      <button class="tbtn primary" data-mask-view="overlay">Selection</button>
+      <button class="tbtn" data-mask-view="adjusted">Adjusted</button><button class="tbtn" data-mask-view="original">Original</button>
+    </div>
     <canvas id="mask-picker" class="mask-picker"></canvas>
     <div class="mask-options">
       <button class="tbtn" id="mask-find">Suggest colour region</button>
+      <button class="tbtn" id="mask-clear">Clear selection</button>
       <button class="tbtn" id="mask-add">Brush add</button><button class="tbtn" id="mask-erase">Brush erase</button>
       <button class="tbtn" id="mask-undo" disabled>Undo brush</button>
     </div>
@@ -12177,7 +12210,7 @@ function openSubjectMask(index=0) {
   const cv = $('#mask-picker'), ctx = cv.getContext('2d');
   const k = Math.min(1, 440 / Math.max(source.width,source.height));
   cv.width = Math.max(1,Math.round(source.width*k)); cv.height = Math.max(1,Math.round(source.height*k));
-  let segmentation=null, segPromise=null, request=0, brush='', painting=false, previous=null;
+  let segmentation=null, segPromise=null, request=0, brush='', painting=false, previous=null, previewMode='overlay', previewFrame=0;
   const brushHistory=[];
   const setBrush=mode=>{
     brush=brush===mode?'':mode;
@@ -12189,11 +12222,30 @@ function openSubjectMask(index=0) {
   const refresh = () => {
     if(draft.kind==='region' || !draft.data)
       draft.data = encodeMask(selectRegion(pixels,size,size,draft.x,draft.y,draft.tolerance));
+    if(previewMode==='adjusted') {
+      const params=toGL({...edit,mask:draft,extraMasks:[]},photoById(id));
+      params.maskCrop=FULL_CROP;
+      const rendered=renderToCompat(source,params,cv.width,cv.height);
+      ctx.drawImage(rendered,0,0,cv.width,cv.height);return;
+    }
     ctx.drawImage(source,0,0,cv.width,cv.height);
+    if(previewMode==='original')return;
     const layer = maskCanvas({...draft,invert:!!draft.invert},draft.orientation);
     const lc = layer.getContext('2d'); lc.globalCompositeOperation='source-in';
     lc.fillStyle='rgba(70,220,150,.46)'; lc.fillRect(0,0,layer.width,layer.height);
     ctx.drawImage(layer,0,0,cv.width,cv.height);
+  };
+  const refreshEffect=()=>{
+    if(previewMode!=='adjusted') {
+      previewMode='adjusted';
+      for(const b of document.querySelectorAll('[data-mask-view]'))b.classList.toggle('primary',b.dataset.maskView==='adjusted');
+    }
+    cancelAnimationFrame(previewFrame);previewFrame=requestAnimationFrame(()=>{if(cv.isConnected)refresh();});
+  };
+  for(const b of document.querySelectorAll('[data-mask-view]')) b.onclick=()=>{
+    previewMode=b.dataset.maskView;
+    for(const v of document.querySelectorAll('[data-mask-view]'))v.classList.toggle('primary',v===b);
+    refresh();
   };
   const pointAt=e=>{
     const r=cv.getBoundingClientRect();
@@ -12204,8 +12256,8 @@ function openSubjectMask(index=0) {
     if(previous) {
       const dist=Math.hypot((pt.x-previous.x)*Math.min(1,aspect),(pt.y-previous.y)*Math.min(1,1/aspect));
       const steps=Math.max(1,Math.ceil(dist/(radius*.35)));
-      for(let i=1;i<=steps;i++) draft.data=paintMask(draft.data,previous.x+(pt.x-previous.x)*i/steps,previous.y+(pt.y-previous.y)*i/steps,radius,aspect,brush==='erase');
-    } else draft.data=paintMask(draft.data,pt.x,pt.y,radius,aspect,brush==='erase');
+      for(let i=1;i<=steps;i++) draft.data=paintMask(draft.data,previous.x+(pt.x-previous.x)*i/steps,previous.y+(pt.y-previous.y)*i/steps,radius,aspect,(brush==='erase')!==!!draft.invert);
+    } else draft.data=paintMask(draft.data,pt.x,pt.y,radius,aspect,(brush==='erase')!==!!draft.invert);
     previous=pt;draft.kind='paint';refresh();
   };
   cv.onpointerdown=e=>{
@@ -12255,11 +12307,16 @@ function openSubjectMask(index=0) {
     }
   };
   for(const b of document.querySelectorAll('[data-person]')) b.onclick=()=>choose(b.dataset.person);
+  $('#mask-clear').onclick=()=>{
+    request++;draft.kind='paint';draft.invert=false;$('#mask-invert').checked=false;
+    draft.data=encodeMask(new Uint8Array(192*192));setBrush('add');refresh();
+    status.textContent='Selection cleared. Paint to add an area.';
+  };
   $('#mask-find').onclick = () => { request++; draft.kind='region'; Object.assign(draft,seed); status.textContent='Colour region selected.'; refresh(); };
   $('#mask-tol').oninput = e => { request++; draft.tolerance = +e.target.value; draft.kind='region'; refresh(); };
-  for(const k of ['shadows','highlights','contrast']) $('#mask-'+k).oninput=e=>{draft[k]=+e.target.value;};
-  $('#mask-ev').oninput = e => { draft.exposure = +e.target.value; };
-  $('#mask-sat').oninput = e => { draft.saturation = +e.target.value; };
+  for(const k of ['shadows','highlights','contrast']) $('#mask-'+k).oninput=e=>{draft[k]=+e.target.value;refreshEffect();};
+  $('#mask-ev').oninput = e => { draft.exposure = +e.target.value; refreshEffect(); };
+  $('#mask-sat').oninput = e => { draft.saturation = +e.target.value; refreshEffect(); };
   $('#mask-invert').onchange = e => { draft.invert = e.target.checked; refresh(); };
   $('#mask-cancel').onclick = closeModal;
   const apply = mask => {
@@ -12357,7 +12414,7 @@ function openThemeDesigner() {
   let draft={...creation},original={...creation},was=currentTheme();
   openModal(`<h3>Your Own Creation</h3><p class="mnote">Describe a world, colour or mood. The assistant creates a palette you can adjust. Available on-device AI is used when supported.</p>
     <textarea id="theme-prompt" rows="3" placeholder="A magical wizard library with purple and gold"></textarea>
-    <div class="mask-options"><button class="tbtn" data-theme-prompt="Harry Potter wizard library">Wizard</button>
+    <div class="mask-options"><button class="tbtn" id="theme-wizard">Harry Potter theme</button><button class="tbtn" data-theme-prompt="Harry Potter wizard library">Wizard prompt</button>
     <button class="tbtn" data-theme-prompt="Cosmic space">Space</button><button class="tbtn" data-theme-prompt="Pastel pink">Pastel</button>
     <button class="tbtn" data-theme-prompt="Ocean blue">Ocean</button></div>
     <button class="tbtn primary" id="theme-generate">Create palette</button><p class="mnote" id="theme-status" role="status"></p>
@@ -12366,11 +12423,16 @@ function openThemeDesigner() {
     <label class="mask-field">Accent hue <input id="theme-accent" type="range" min="0" max="360" value="${draft.accentHue??42}"></label>
     <label class="mask-field">Companion <select id="theme-pet"><option value="cat">Cat</option><option value="owl">Owl</option></select></label>
     <label class="mask-field"><input id="theme-dark" type="checkbox" ${draft.dark?'checked':''}> Dark palette preview</label>
-    <div class="del-actions"><button class="tbtn" id="theme-cancel">Cancel</button><button class="tbtn primary" id="theme-save">Save theme</button></div>`);
+    <div class="del-actions"><button class="tbtn" id="theme-cancel">Cancel</button><button class="tbtn primary" id="theme-save">Apply to whole site</button></div>`);
+  els.modal.classList.add('theme-designer-open');
   const sync=()=>{$('#theme-name').value=draft.name;$('#theme-hue').value=draft.hue;$('#theme-accent').value=draft.accentHue??42;$('#theme-pet').value=draft.pet;$('#theme-dark').checked=draft.dark;};
   const preview=()=>{creation={...draft};applyTheme('creation',{persist:false});
     document.documentElement.dataset.mode=draft.dark?'dark':'light';applyCreation(creation,true,document.documentElement.dataset.mode);companion?.update();};
   sync();
+  $('#theme-wizard').onclick=()=>{
+    draft={...draft,name:'Wizard Library',hue:267,accentHue:42,pet:'owl',world:'wizard',dark:true,symbol:'✦'};
+    sync();preview();$('#theme-status').textContent='Wizard Library is previewed across the site. Apply to whole site to keep it.';
+  };
   for(const b of document.querySelectorAll('[data-theme-prompt]')) b.onclick=()=>{$('#theme-prompt').value=b.dataset.themePrompt;};
   $('#theme-generate').onclick=async()=>{
     const p=$('#theme-prompt').value.trim(),status=$('#theme-status');if(!p)return;

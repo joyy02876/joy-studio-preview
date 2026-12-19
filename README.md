@@ -79,3 +79,11 @@ The people model and decoder run locally. The model is loaded on first use. See 
 - The optional companion can move, sleep and share occasional editing notes. The wizard theme includes an owl. Appearance settings can hide the companion or silence messages. Reduced-motion preferences are respected.
 
 Run `node tests/creation-horizon.mjs` for the detection and palette checks. `tests/creation-browser.mjs` checks the browser interactions with a local server and Chrome debugging endpoint.
+
+## v65 themes, companions and masks
+
+Appearance now offers Atelier Warm, Studio Blue, Amethyst Purple and Your Own Creation. Open Design your theme to preview changes across the site. Choose Harry Potter theme for the illustrated wizard palette, then Apply to whole site to save it.
+
+The small companion can roam, sleep, be dragged or moved with arrow keys. Turn it off or silence its notes in Appearance.
+
+Subject masks include a selection, adjusted and original preview. People selections use confidence-aware edge smoothing. Colour selections start with a narrower tolerance. Clear selection starts a brush mask from scratch. Existing masks retain their orientation when reopened after rotation.

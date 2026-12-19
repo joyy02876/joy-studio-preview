@@ -6,11 +6,11 @@
 <meta name="theme-color" content="#F4F0E8">
 <title>JOY STUDIO — Your photographs. Your workflow.</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2330271F'/%3E%3Ccircle cx='16' cy='16' r='7' fill='none' stroke='%238A674B' stroke-width='3'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="css/style.css?v=64">
-<link rel="stylesheet" href="css/redesign.css?v=64">
-<link rel="stylesheet" href="css/smartsort.css?v=64">
-<link rel="stylesheet" href="css/coach.css?v=64">
-<link rel="stylesheet" href="css/consistency.css?v=64">
+<link rel="stylesheet" href="css/style.css?v=65">
+<link rel="stylesheet" href="css/redesign.css?v=65">
+<link rel="stylesheet" href="css/smartsort.css?v=65">
+<link rel="stylesheet" href="css/coach.css?v=65">
+<link rel="stylesheet" href="css/consistency.css?v=65">
 <script>
 /* Appearance, display mode and canvas background before first paint. Mirrors js/app.js. */
 (function () {
@@ -24,7 +24,7 @@
     };
     var theme = read('joy.theme.v1', 'atelier');
     if(theme==='darkroom') theme='creation';
-    if (['atelier', 'studio', 'creation'].indexOf(theme) < 0) theme = 'atelier';
+    if (['atelier', 'studio', 'purple', 'creation'].indexOf(theme) < 0) theme = 'atelier';
     var pref = read('joy.mode.v1', 'system');
     if (['light', 'dark', 'system'].indexOf(pref) < 0) pref = 'system';
     var dark = pref === 'dark' || (pref === 'system' && window.matchMedia
@@ -38,6 +38,7 @@
     var bg = {
       atelier: { light: '#F4F0E8', dark: '#17130F' },
       studio: { light: '#EEF1F6', dark: '#0b0c0e' },
+      purple: { light: '#f0e9fa', dark: '#21152e' },
       creation: { light: '#EFEAE2', dark: '#121110' },
     }[theme][dark ? 'dark' : 'light'];
     if (meta) meta.setAttribute('content', bg);
@@ -605,6 +606,10 @@
           <span class="tc-name" data-i18n="theme.studio">Studio Blue</span>
           <span class="tc-desc" data-i18n="theme.studioDesc">Technical, precise</span>
         </button>
+        <button class="theme-card" data-theme-choice="purple">
+          <span class="tp" data-theme="purple"><span class="tp-side"></span><span class="tp-main"><i class="tp-bar"></i><span class="tp-grid"><b></b><b></b><b></b><b></b></span></span></span>
+          <span class="tc-name">Amethyst Purple</span><span class="tc-desc">Soft violet and lavender</span>
+        </button>
         <button class="theme-card" data-theme-choice="creation">
           <span class="tp" data-theme="creation"><span class="tp-side"></span><span class="tp-main"><i class="tp-bar"></i><span class="tp-grid"><b></b><b></b><b></b><b></b></span></span></span>
           <span class="tc-name">Your Own Creation</span>
@@ -655,6 +660,6 @@
 <div id="toast" role="status" aria-live="polite"></div>
 <div class="ctxmenu" id="ctxmenu" hidden role="menu"></div>
 
-<script type="module" src="js/app.js?v=64"></script>
+<script type="module" src="js/app.js?v=65"></script>
 </body>
 </html>
