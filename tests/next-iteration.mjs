@@ -50,6 +50,18 @@ try {
   ok('Bulk deletion clears current grid', true);
   await ev("location.hash='#/library'");
   await poll("!document.querySelector('#view-library').hidden");
+  await ev("location.hash='#/cull/smart'");
+  await poll("!!document.querySelector('#ss-file-input')");
+  await ev(`(async()=>{const c=document.createElement('canvas');c.width=64;c.height=48;const x=c.getContext('2d');x.fillStyle='#789';x.fillRect(0,0,64,48);const blob=await new Promise(r=>c.toBlob(r,'image/png'));const dt=new DataTransfer();for(let i=0;i<3;i++)dt.items.add(new File([blob],'smart-'+i+'.png',{type:'image/png'}));const el=document.querySelector('#ss-file-input');el.files=dt.files;el.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  await poll("!!document.querySelector('[data-ss-act=sel-all-visible]')",60000);
+  await ev("document.querySelector('[data-ss-act=sel-all-visible]').click()");
+  await poll("!!document.querySelector('[data-ss-act=delete-selected]')");
+  await ev("document.querySelector('[data-ss-act=delete-selected]').click();document.querySelector('#ss-modal [data-ss-act=modal-ok]').click()");
+  await poll("!!document.querySelector('[data-ss-act=restore-removed]')");
+  ok('Smart Sort moves selected shots to session recovery', true);
+  await ev("document.querySelector('[data-ss-act=restore-removed]').click()");
+  await poll("!!document.querySelector('[data-ss-act=sel-all-visible]')");
+  ok('Smart Sort restores removed shots', true);
   ok('No console exceptions', errors.length===0, errors.join(' | '));
 } catch(e) { console.log('FATAL',String(e)); fails.push(String(e)); }
 console.log(pass+' passed, '+fails.length+' failed');
