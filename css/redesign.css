@@ -2026,3 +2026,7 @@ html.theme-fade body { transition: color .32s var(--ease-out) !important; }
 [data-world="wizard"] .nav-item.active,[data-world="wizard"] .nav-item[aria-current="page"]{box-shadow:inset 3px 0 var(--accent)}
 [data-world="wizard"] .topbar{background-image:linear-gradient(90deg,transparent,rgba(208,165,97,.10),transparent);border-bottom-color:var(--accent-strong)}
 [data-world="wizard"] .pet-letter{border:1px solid #caa769}
+[data-finish="soft"]{--radius:15px;--radius-lg:24px}
+[data-finish="bold"]{--radius:3px;--radius-lg:6px;--font-display:system-ui,sans-serif}
+[data-finish="ornate"]{--radius:9px;--radius-lg:15px;--font-display:Georgia,serif}
+[data-finish="ornate"] .set-group,[data-finish="ornate"] .modal-box{border-color:var(--accent-strong)}

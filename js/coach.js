@@ -4,12 +4,12 @@
    suggestion to the real edit only after an explicit "Apply changes".
    Local by default. An optional remote vision endpoint is used only after
    the user confirms what is sent; the key lives in sessionStorage only. */
-import { t } from './i18n.js?v=65';
-import * as adaptive from './adaptive.js?v=65';
+import { t } from './i18n.js?v=66';
+import * as adaptive from './adaptive.js?v=66';
 import {
   analyzeCoachFrame, buildCoachFeedback, mergeCoachFields, normalizeRemoteResponse,
   COACH_CATEGORIES, COACH_VERSION,
-} from './coach-engine.js?v=65';
+} from './coach-engine.js?v=66';
 
 const PROVIDER_KEY = 'joy.coach.provider.v1';
 const KEY_SESSION = 'joy.coach.key';
@@ -24,7 +24,7 @@ const coach = {
   photoId: null, status: 'idle', source: 'local', runner: '',
   error: null, items: [], metrics: null, summary: null,
   counts: { issues: 0, improves: 0, tries: 0, creative: 0, total: 0 },
-  filter: 'all', expanded: new Set(), whyOpen: new Set(), showDismissed: false,
+  previewId:null, filter: 'all', expanded: new Set(), whyOpen: new Set(), showDismissed: false,
   provider: { mode: 'local', endpoint: '' }, key: '',
   reqSeq: 0, abort: null, timers: [], consent: null, consentIv: 0, lastApply: null,
   frameW: 0, frameH: 0,
@@ -95,7 +95,7 @@ function getWorker() {
   if (coach.workerBroken) return null;
   if (coach.worker) return coach.worker;
   try {
-    const w = new Worker(new URL('./coach-worker.js?v=65', import.meta.url), { type: 'module' });
+    const w = new Worker(new URL('./coach-worker.js?v=66', import.meta.url), { type: 'module' });
     w.onmessage = (e) => {
       const { id, metrics, error } = e.data || {};
       const p = coach.wpending.get(id);
@@ -290,6 +290,7 @@ function itemHTML(it, dismissed = false) {
       ${rows}
       <p class="ci-review-note">${esc(t('coach.reviewNote'))}</p>
       <div class="ci-actions">
+        <button type="button" class="ci-btn" data-coach="preview" data-id="${esc(it.id)}">${coach.previewId===it.id?'Stop preview':'Preview on photo'}</button>
         <button type="button" class="ci-btn primary" data-coach="apply" data-id="${esc(it.id)}">${esc(t('coach.apply'))}</button>
         <button type="button" class="ci-btn" data-coach="cancel" data-id="${esc(it.id)}">${esc(t('coach.cancel'))}</button>
       </div>
@@ -304,6 +305,7 @@ function itemHTML(it, dismissed = false) {
         ? `<button type="button" class="ci-btn primary" data-coach="review" data-id="${esc(it.id)}" aria-expanded="${isOpen}">${esc(isOpen ? t('coach.hideReview') : t('coach.review'))}</button>`
         : `<button type="button" class="ci-btn" data-coach="ack" data-id="${esc(it.id)}">${esc(t('coach.ack'))}</button>`}
       ${why ? `<button type="button" class="ci-btn ci-explain${coach.whyOpen.has(it.id) ? ' on' : ''}" data-coach="explain" data-id="${esc(it.id)}" aria-pressed="${whyOpen}">${esc(t('coach.explain'))}</button>` : ''}
+      ${['greenCast','warmCast','coolCast','magentaCast'].includes(it.id) ? `<button type="button" class="ci-btn" data-coach="intentional" data-id="${esc(it.id)}">Color is intentional</button>` : ''}
       ${it.fields ? `<button type="button" class="ci-btn ci-dismiss" data-coach="dismiss" data-id="${esc(it.id)}">${esc(t('coach.dismiss'))}</button>` : ''}
     </div>`;
   }
@@ -425,6 +427,7 @@ function updateBadge() {
 
 /* -------------------------------------------------------------- actions */
 function cancelPending() {
+  clearCoachPreview();
   coach.reqSeq += 1;
   for (const tm of coach.timers) { clearTimeout(tm); clearInterval(tm); }
   coach.timers = [];
@@ -635,10 +638,33 @@ function scheduleReanalysis(photoId, delay = 420) {
   coach.timers.push(tm);
 }
 
+export function stopCoachPreview() {
+  if (!coach.previewId) return;
+  clearCoachPreview();
+  if (coach.panelOpen) renderPanel();
+}
+function clearCoachPreview() {
+  coach.previewId=null;coach.bridge?.clearCoachPreview?.();
+}
+function previewItem(id) {
+  if(coach.previewId===id){clearCoachPreview();renderPanel();return;}
+  const it=coach.items.find(x=>x.id===id);
+  if(it?.fields && coach.bridge?.previewFields?.(coach.photoId,it.fields))coach.previewId=id;
+  renderPanel();
+}
+function keepColor(id) {
+  if(!coach.photoId)return;
+  clearCoachPreview();
+  const d=dismissedFor(coach.photoId);
+  for(const key of ['greenCast','warmCast','coolCast','magentaCast'])d.add(key);
+  setDismissed(coach.photoId,d);coach.expanded.delete(id);adaptive.noteCoach('dismiss');
+  toastSafe('Color preference saved for this photo.');renderPanel();
+}
 function applyItem(id) {
   const it = coach.items.find((x) => x.id === id);
   if (!it || !it.fields || !coach.bridge || !coach.photoId) return;
   const photoId = coach.photoId;
+  clearCoachPreview();
   const changes = coach.bridge.applyFields(photoId, it.fields);
   if (!changes || !changes.length) {
     toastSafe(t('coach.noChange'));
@@ -711,11 +737,14 @@ function onPanelClick(e) {
   if (!b) return;
   const act = b.dataset.coach;
   const id = b.dataset.id || '';
-  if (act === 'review') {
+  if (act === 'preview') previewItem(id);
+  else if (act === 'intentional') keepColor(id);
+  else if (act === 'review') {
+    if(coach.previewId && coach.previewId!==id) clearCoachPreview();
     if (coach.expanded.has(id)) coach.expanded.delete(id); else coach.expanded.add(id);
     renderPanel();
   } else if (act === 'cancel') {
-    coach.expanded.delete(id);
+    clearCoachPreview();coach.expanded.delete(id);
     renderPanel();
   } else if (act === 'apply') applyItem(id);
   else if (act === 'dismiss') dismissItem(id, false);

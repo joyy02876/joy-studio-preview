@@ -1,7 +1,7 @@
 /* JOY STUDIO — Session Consistency worker (v59)
    Computes per-image statistics off the UI thread with the same pure engine
    as the main thread. */
-import { imageStats, classifyLighting } from './consistency-engine.js?v=65';
+import { imageStats, classifyLighting } from './consistency-engine.js?v=66';
 
 self.onmessage = (e) => {
   const msg = e.data || {};

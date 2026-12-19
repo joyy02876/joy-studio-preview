@@ -1,14 +1,14 @@
 /* JOY STUDIO — Smart Sort (v58)
    Interactive, approval-gated culling workflow. Originals are never touched
    until the user explicitly approves the final operation. */
-import { t, getLang } from './i18n.js?v=65';
+import { t, getLang } from './i18n.js?v=66';
 import {
   isSupported, importFile, failedImportRecord, canUseFs, walkProject,
   ensurePermission, verifyCopy, ssAll, ssGet, ssPut, ssDel,
-} from './library.js?v=65';
+} from './library.js?v=66';
 import {
   analyzeLocal, analyzeRemote, buildSimilarityGroups, preferredMember,
-} from './smartsort-engine.js?v=65';
+} from './smartsort-engine.js?v=66';
 
 const LS_ACTIVE = 'joy.smartsort.active.v1';
 const LS_PROVIDER = 'joy.smartsort.provider.v1';

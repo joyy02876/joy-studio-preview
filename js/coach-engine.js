@@ -55,7 +55,8 @@ export function analyzeCoachFrame(frame) {
   const hist = new Int32Array(32);
   let sumL = 0, sumL2 = 0, clipHi = 0, clipLo = 0, nearHi = 0, nearLo = 0;
   let satSum = 0, satN = 0, overSat = 0, colorSum = 0;
-  let neuN = 0, rbSum = 0, gmSum = 0;
+  let neuN = 0, rbSum = 0, gmSum = 0, greenN=0;
+  const neutralTiles=new Float64Array(9),tileRb=new Float64Array(9),tileGm=new Float64Array(9);
   let skinN = 0, skinLumaSum = 0, skinSatSum = 0, skinRbSum = 0;
   const bandN = [0, 0, 0], bandRb = [0, 0, 0];
   const cellL = new Float64Array(9), cellN = new Float64Array(9);
@@ -85,10 +86,12 @@ export function analyzeCoachFrame(frame) {
         satSum += sat; satN++;
         if (sat > 0.72) overSat++;
       }
-      if (chroma < 0.10 && l > 0.18 && l < 0.88) {
+      if(g>r*1.06 && g>b*1.06 && sat>0.12 && l>0.08 && l<0.94) greenN++;
+      if (chroma < 0.075 && sat<0.15 && l > 0.18 && l < 0.88) {
         const rb = clamp((r - b) / (r + b + 1e-3), -0.6, 0.6);
         const gm = clamp((g - (r + b) * 0.5) / ((r + b) * 0.5 + 1e-3), -0.6, 0.6);
         neuN++; rbSum += rb; gmSum += gm;
+        neutralTiles[ci]++;tileRb[ci]+=rb;tileGm[ci]+=gm;
         bandN[cx]++; bandRb[cx] += rb;
       }
       if (r > 0.12 && r >= g * 0.92 && g >= b * 0.85 && chroma > 0.04) {
@@ -207,7 +210,13 @@ export function analyzeCoachFrame(frame) {
     mean: r4(mean), std: r4(std), p05: r4(p05), p50: r4(p50), p95: r4(p95), dynRange: r4(p95 - p05),
     clipHi: r4(clipHi / N), clipLo: r4(clipLo / N), nearHi: r4(nearHi / N), nearLo: r4(nearLo / N),
     rb: neuN ? r4(rbSum / neuN) : 0, gm: neuN ? r4(gmSum / neuN) : 0,
-    neutralFrac: r4(neuN / N),
+    neutralFrac: r4(neuN / N), greenSceneFrac:r4(greenN/N),
+    neutralTileCount:Array.from(neutralTiles,n=>n>N/9*.08?1:0).reduce((a,b)=>a+b,0),
+    ...[['warm',tileRb,1],['cool',tileRb,-1],['green',tileGm,1],['magenta',tileGm,-1]].reduce((out,[key,values,sign])=>{
+      let votes=0,tiles=0;
+      for(let i=0;i<9;i++)if(neutralTiles[i]>N/9*.08){tiles++;if(values[i]/neutralTiles[i]*sign>0.025)votes++;}
+      out['neutral'+key[0].toUpperCase()+key.slice(1)+'Votes']=tiles?r4(votes/tiles):0;return out;
+    },{}),
     rbL: bandN[0] > N * 0.015 ? r4(bandRb[0] / bandN[0]) : 0,
     rbR: bandN[2] > N * 0.015 ? r4(bandRb[2] / bandN[2]) : 0,
     satMean: satN ? r4(satSum / satN) : 0, overSat: satN ? r4(overSat / satN) : 0,
@@ -292,18 +301,21 @@ export function buildCoachFeedback(m, opts = {}) {
   }
 
   /* ---- colour & white balance ---- */
-  const hasNeutral = m.neutralFrac > 0.04;
-  if (!bw && hasNeutral && m.rb > TH.castWarm) {
+  const hasNeutral = m.neutralFrac > 0.06 && m.neutralTileCount>=3;
+  const supported=direction=>hasNeutral && (m['neutral'+direction[0].toUpperCase()+direction.slice(1)+'Votes']||0)>=0.67;
+  // A large green object is common in sports and nature photographs.
+  const greenCastReliable=supported('green') && (m.greenSceneFrac||0)<0.25;
+  if (!bw && supported('warm') && m.rb > TH.castWarm) {
     const d = -clamp(round5((m.rb / 0.35) * 100), 10, 35);
     add('warmCast', 'color', 'improve', clamp(m.rb / 0.14, 0.25, 0.9), 0.68, { fields: { temp: d } });
-  } else if (!bw && hasNeutral && m.rb < -TH.castCool) {
+  } else if (!bw && supported('cool') && m.rb < -TH.castCool) {
     const d = clamp(round5((-m.rb / 0.35) * 100), 10, 35);
     add('coolCast', 'color', 'improve', clamp(-m.rb / 0.12, 0.25, 0.9), 0.68, { fields: { temp: d } });
   }
-  if (!bw && hasNeutral && m.gm > TH.castGreen) {
+  if (!bw && greenCastReliable && m.gm > TH.castGreen) {
     const d = clamp(round5((m.gm / 0.18) * 100), 8, 30);
     add('greenCast', 'color', 'improve', clamp(m.gm / 0.09, 0.25, 0.9), 0.64, { fields: { tint: d } });
-  } else if (!bw && hasNeutral && m.gm < -TH.castMagenta) {
+  } else if (!bw && supported('magenta') && m.gm < -TH.castMagenta) {
     const d = -clamp(round5((-m.gm / 0.18) * 100), 8, 30);
     add('magentaCast', 'color', 'improve', clamp(-m.gm / 0.09, 0.25, 0.9), 0.64, { fields: { tint: d } });
   }

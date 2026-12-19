@@ -20,3 +20,21 @@ export function estimateHorizon(data,w,h) {
   for(const [a,s] of scores)if(Math.abs(a-best.angle)>2)second=Math.max(second,s);
   return {...best,confidence:best.score?Math.max(0,(best.score-second)/best.score):0};
 }
+
+export function centeredFit(width,height,ratio) {
+  if(!(width>0&&height>0&&ratio>0&&Number.isFinite(ratio)))return {x:0,y:0,w:1,h:1};
+  const k=ratio*height/width,h=Math.min(1,1/k),w=Math.min(1,h*k);
+  return {x:(1-w)/2,y:(1-h)/2,w,h};
+}
+// Draw the same filled, leveled frame used by Develop, then crop to the ratio.
+export function drawStraightenPreview(canvas,source,angle,crop) {
+  const scale=Math.min(1,720/Math.max(source.width,source.height));
+  const w=Math.max(1,Math.round(source.width*scale)),h=Math.max(1,Math.round(source.height*scale));
+  const a=angle*Math.PI/180,cs=Math.abs(Math.cos(a)),sn=Math.abs(Math.sin(a)),asp=w/h;
+  const zoom=Math.max(1,cs+sn/asp,cs+sn*asp);
+  const full=document.createElement('canvas');full.width=w;full.height=h;
+  const ctx=full.getContext('2d');ctx.imageSmoothingQuality='high';ctx.translate(w/2,h/2);ctx.rotate(-a);ctx.scale(zoom,zoom);ctx.drawImage(source,-w/2,-h/2,w,h);
+  const sw=Math.max(1,crop.w*w),sh=Math.max(1,crop.h*h),s=Math.min(1,380/Math.max(sw,sh));
+  canvas.width=Math.max(1,Math.round(sw*s));canvas.height=Math.max(1,Math.round(sh*s));
+  canvas.getContext('2d').drawImage(full,crop.x*w,crop.y*h,sw,sh,0,0,canvas.width,canvas.height);
+}

@@ -1,38 +1,38 @@
-import {estimateHorizon} from './horizon.js?v=65';
-import {designThemeWithAssistant,readCreation,saveCreation,applyCreation} from './theme-studio.js?v=65';
-import {initCompanion} from './companion.js?v=65';
+import {estimateHorizon,centeredFit,drawStraightenPreview} from './horizon.js?v=66';
+import {designThemeWithAssistant,readCreation,saveCreation,applyCreation} from './theme-studio.js?v=66';
+import {initCompanion} from './companion.js?v=66';
 let companion=null;
 import {decodeRaw} from './raw-decode.js';
-import { segmentPerson, personSelection } from './person-mask.js?v=65';
+import { segmentPerson, personSelection } from './person-mask.js?v=66';
 import { photoHash } from './similar-photos.js';
-import { buildSimilarityGroups } from './smartsort-engine.js?v=65';
+import { buildSimilarityGroups } from './smartsort-engine.js?v=66';
 import { suggestPresets } from './preset-suggestions.js';
-import { MASK_SIZE, selectRegion, suggestSeed, encodeMask, validMask, maskCanvas, paintMask, rotateMask } from './local-mask.js?v=65';
+import { MASK_SIZE, selectRegion, suggestSeed, encodeMask, validMask, maskCanvas, paintMask, rotateMask } from './local-mask.js?v=66';
 import { BUILTIN_RECIPES, cleanRecipe, exportDimensions } from './export-recipes.js';
 import { suggestLight } from './auto-light.js';
-import { Renderer, Renderer2D, webgl2Available, shaderExcerpt } from './gl.js?v=65';
-import { createSlider } from './sliders.js?v=65';
-import { parsePresetXmp, buildPresetXmp, ratingXmp, HSL_CHANNELS } from './xmp.js?v=65';
-import { t, getLang, setLang, applyI18n } from './i18n.js?v=65';
+import { Renderer, Renderer2D, webgl2Available, shaderExcerpt } from './gl.js?v=66';
+import { createSlider } from './sliders.js?v=66';
+import { parsePresetXmp, buildPresetXmp, ratingXmp, HSL_CHANNELS } from './xmp.js?v=66';
+import { t, getLang, setLang, applyI18n } from './i18n.js?v=66';
 const tN = (key, n, vars = {}) => t(n === 1 ? `${key}One` : key, { n, ...vars });
 import {
   listLocal, getLocal, putLocal, importFile, failedImportRecord, isSupported, canUseFs, listFolders, putFolder, removeFolderLocal,
   getCachedThumb, putCachedThumb, clearPhotos, clearThumbs, listDirectory, walkProject, findSidecar,
   ensurePermission, permissionState, verifyCopy, storageEstimate, removeLocal,
-} from './library.js?v=65';
-import { createWheel } from './wheels.js?v=65';
-import { CloudAccount } from './account.js?v=65';
-import { initSmartSort, openSmart, closeSmart, isSmartOpen, rerenderSmartSort } from './smartsort.js?v=65';
-import * as adaptive from './adaptive.js?v=65';
+} from './library.js?v=66';
+import { createWheel } from './wheels.js?v=66';
+import { CloudAccount } from './account.js?v=66';
+import { initSmartSort, openSmart, closeSmart, isSmartOpen, rerenderSmartSort } from './smartsort.js?v=66';
+import * as adaptive from './adaptive.js?v=66';
 import {
   initPhotoCoach, onPhotoChange, onLeaveEdit, openCoach, closeCoach, toggleCoach, isCoachOpen,
-  getCoachCounts, rerenderCoach, guidancePaneHTML, bindGuidancePane,
-} from './coach.js?v=65';
-import { mergeCoachFields } from './coach-engine.js?v=65';
-import { initConsistency, openConsistency, getConsistencySnapshot } from './consistency.js?v=65';
-import { mergeConsistencyFields } from './consistency-engine.js?v=65';
-import { PROFILE_LEGACY, PROFILE_STUDIO, PROFILE_PREF_KEY, normalizeProfile, profileFor } from './colour-profile.js?v=65';
-import * as rawdiag from './rawdiag.js?v=65';
+  getCoachCounts, rerenderCoach, guidancePaneHTML, bindGuidancePane, stopCoachPreview,
+} from './coach.js?v=66';
+import { mergeCoachFields } from './coach-engine.js?v=66';
+import { initConsistency, openConsistency, getConsistencySnapshot } from './consistency.js?v=66';
+import { mergeConsistencyFields } from './consistency-engine.js?v=66';
+import { PROFILE_LEGACY, PROFILE_STUDIO, PROFILE_PREF_KEY, normalizeProfile, profileFor } from './colour-profile.js?v=66';
+import * as rawdiag from './rawdiag.js?v=66';
 
 const HSL_KEYS = HSL_CHANNELS.map(([key]) => key);
 const GRADES = ['shadows', 'midtones', 'highlights', 'global'];
@@ -7414,6 +7414,7 @@ function buildPanel() {
       format: spec.format || INT,
       onInput: (value) => {
         if (!state.current) return;
+        if (state.preview?.coach) stopCoachPreview();
         const ed = ensureEdit(state.current);
         ed[spec.key] = value;
         if (spec.key === 'temp' || spec.key === 'tint') {
@@ -9639,7 +9640,7 @@ function bindEvents() {
   if (!$('#horizon-angle') && els.cropBar) {
     els.cropBar.insertAdjacentHTML('afterbegin', `<label class="horizon-control">Horizon
       <input id="horizon-angle" type="range" min="-45" max="45" step=".1" value="0"><output id="horizon-value">0°</output></label>
-      <button class="tbtn" id="horizon-auto" type="button">Auto level</button>
+      <button class="tbtn" id="horizon-auto" type="button">Straighten &amp; ratio</button>
       <label class="switch"><span>Fill edges</span><input id="horizon-fill" type="checkbox" checked></label>`);
   }
   const horizon=$('#horizon-angle'),fill=$('#horizon-fill'),value=$('#horizon-value');
@@ -11654,6 +11655,13 @@ const coachBridge = {
     try { rendered.width = 0; rendered.height = 0; } catch { /* ignore */ }
     return { width: w, height: h, data: im.data.buffer, jpeg: (q = 0.72) => out.toDataURL('image/jpeg', q) };
   },
+  previewFields(photoId, fields) {
+    if(!photoId || photoId!==state.current || !fields || state.cropMode)return false;
+    const ed=cloneEdit(ensureEdit(photoId));mergeCoachFields(ed,fields);clampEdit(ed);
+    if('temp' in fields || 'tint' in fields)ed.wbMode='custom';
+    state.preview={id:'coach',coach:true,photo:photoId,edit:ed};scheduleRender();return true;
+  },
+  clearCoachPreview() {if(state.preview?.coach){state.preview=null;scheduleRender();}},
   applyFields(photoId, fields) {
     if (!photoId || photoId !== state.current || !fields) return [];
     const ed = ensureEdit(photoId);
@@ -12412,28 +12420,24 @@ async function findSimilarPhotos() {
 // Theme designer and horizon tools.
 function openThemeDesigner() {
   let draft={...creation},original={...creation},was=currentTheme();
-  openModal(`<h3>Your Own Creation</h3><p class="mnote">Describe a world, colour or mood. The assistant creates a palette you can adjust. Available on-device AI is used when supported.</p>
-    <textarea id="theme-prompt" rows="3" placeholder="A magical wizard library with purple and gold"></textarea>
-    <div class="mask-options"><button class="tbtn" id="theme-wizard">Harry Potter theme</button><button class="tbtn" data-theme-prompt="Harry Potter wizard library">Wizard prompt</button>
-    <button class="tbtn" data-theme-prompt="Cosmic space">Space</button><button class="tbtn" data-theme-prompt="Pastel pink">Pastel</button>
-    <button class="tbtn" data-theme-prompt="Ocean blue">Ocean</button></div>
+  openModal(`<h3>Your Own Creation</h3>
+    <label class="mask-field" for="theme-prompt">Your own creation</label>
+    <textarea id="theme-prompt" rows="3" maxlength="500"></textarea>
     <button class="tbtn primary" id="theme-generate">Create palette</button><p class="mnote" id="theme-status" role="status"></p>
-    <label class="mask-field">Theme name <input id="theme-name" maxlength="40" value="${esc(draft.name)}"></label>
     <label class="mask-field">Colour hue <input id="theme-hue" type="range" min="0" max="360" value="${draft.hue}"></label>
     <label class="mask-field">Accent hue <input id="theme-accent" type="range" min="0" max="360" value="${draft.accentHue??42}"></label>
+    <label class="mask-field">Finish <select id="theme-finish">
+      ${['clean','soft','bold','ornate'].map(v=>`<option value="${v}">${v[0].toUpperCase()+v.slice(1)}</option>`).join('')}
+    </select></label>
     <label class="mask-field">Companion <select id="theme-pet"><option value="cat">Cat</option><option value="owl">Owl</option></select></label>
+    <label class="mask-field"><input id="theme-neutral" type="checkbox" ${draft.neutral?'checked':''}> Neutral gray palette</label>
     <label class="mask-field"><input id="theme-dark" type="checkbox" ${draft.dark?'checked':''}> Dark palette preview</label>
     <div class="del-actions"><button class="tbtn" id="theme-cancel">Cancel</button><button class="tbtn primary" id="theme-save">Apply to whole site</button></div>`);
   els.modal.classList.add('theme-designer-open');
-  const sync=()=>{$('#theme-name').value=draft.name;$('#theme-hue').value=draft.hue;$('#theme-accent').value=draft.accentHue??42;$('#theme-pet').value=draft.pet;$('#theme-dark').checked=draft.dark;};
+  const sync=()=>{$('#theme-finish').value=draft.finish||'clean';$('#theme-hue').value=draft.hue;$('#theme-accent').value=draft.accentHue??42;$('#theme-pet').value=draft.pet;$('#theme-dark').checked=draft.dark;$('#theme-neutral').checked=!!draft.neutral;};
   const preview=()=>{creation={...draft};applyTheme('creation',{persist:false});
     document.documentElement.dataset.mode=draft.dark?'dark':'light';applyCreation(creation,true,document.documentElement.dataset.mode);companion?.update();};
   sync();
-  $('#theme-wizard').onclick=()=>{
-    draft={...draft,name:'Wizard Library',hue:267,accentHue:42,pet:'owl',world:'wizard',dark:true,symbol:'✦'};
-    sync();preview();$('#theme-status').textContent='Wizard Library is previewed across the site. Apply to whole site to keep it.';
-  };
-  for(const b of document.querySelectorAll('[data-theme-prompt]')) b.onclick=()=>{$('#theme-prompt').value=b.dataset.themePrompt;};
   $('#theme-generate').onclick=async()=>{
     const p=$('#theme-prompt').value.trim(),status=$('#theme-status');if(!p)return;
     status.textContent='Creating palette…';$('#theme-generate').disabled=true;
@@ -12441,16 +12445,17 @@ function openThemeDesigner() {
     if(!status.isConnected)return;
     draft=result.theme;sync();preview();status.textContent='Created with '+result.source+'.';$('#theme-generate').disabled=false;
   };
-  $('#theme-accent').oninput=e=>{draft.accentHue=+e.target.value;preview();};
-  $('#theme-name').oninput=e=>{draft.name=e.target.value;};
-  $('#theme-hue').oninput=e=>{draft.hue=+e.target.value;preview();};
+  $('#theme-accent').oninput=e=>{draft.accentHue=+e.target.value;draft.neutral=false;draft.world='custom';preview();};
+  $('#theme-finish').onchange=e=>{draft.finish=e.target.value;draft.world='custom';preview();};
+  $('#theme-hue').oninput=e=>{draft.hue=+e.target.value;draft.neutral=false;draft.world='custom';preview();};
   $('#theme-pet').onchange=e=>{draft.pet=e.target.value;preview();};
+  $('#theme-neutral').onchange=e=>{draft.neutral=e.target.checked;draft.world='custom';preview();};
   $('#theme-dark').onchange=e=>{draft.dark=e.target.checked;preview();};
   const restore=()=>{creation=original;applyTheme(was,{persist:false});applyMode(modePref(),{persist:false});};
   modalCleanup=restore;
   const cancel=()=>closeModal();
   $('#theme-cancel').onclick=cancel;
-  $('#theme-save').onclick=()=>{creation={...draft,name:draft.name.trim()||'My Creation'};saveCreation(creation);
+  $('#theme-save').onclick=()=>{creation={...draft,name:'Your Own Creation'};saveCreation(creation);
     modalCleanup=null;applyTheme('creation');applyMode(creation.dark?'dark':'light');closeModal();toast('Your theme was saved.');};
 }
 function companionNote() {
@@ -12466,22 +12471,55 @@ function companionNote() {
 }
 function openHorizonGuide(sync) {
   if(!state.current||!currentImage)return;
-  const id=state.current,src=editOrientedSource(ensureEdit(id));let points=[];
-  openModal(`<h3>Level the horizon</h3><p class="mnote">Click two points along a horizon or a straight edge. You can also try automatic detection.</p>
-    <canvas class="mask-picker" id="horizon-guide"></canvas><p id="horizon-help" role="status">Choose two points.</p>
-    <div class="del-actions"><button class="tbtn" id="horizon-cancel">Cancel</button><button class="tbtn" id="horizon-detect">Detect horizon</button><button class="tbtn primary" id="horizon-apply" disabled>Apply</button></div>`);
+  const id=state.current,edit=ensureEdit(id),src=editOrientedSource(edit),originalCrop=normCrop(edit.crop);
+  let points=[],angle=edit.rotate;
+  openModal(`<h3>Straighten &amp; aspect ratio</h3>
+    <p class="mnote">Click two points along a horizon or straight edge, detect it automatically, or adjust the angle below.</p>
+    <canvas class="mask-picker" id="horizon-guide"></canvas>
+    <div class="mask-options"><button class="tbtn" id="horizon-detect">Detect horizon</button><span id="horizon-help" role="status"></span></div>
+    <label class="mask-field">Angle <input id="horizon-fine" type="range" min="-45" max="45" step=".1" value="${angle}"><output id="horizon-deg"></output></label>
+    <label class="mask-field">Aspect ratio <select id="horizon-ratio">
+      <option value="current">Current crop</option><option value="original">Original</option>
+      <option value="1">1:1</option><option value=".8">4:5</option><option value="1.5">3:2</option>
+      <option value="1.3333333333">4:3</option><option value="1.7777777778">16:9</option>
+      <option value=".5625">9:16</option><option value="custom">Custom</option></select></label>
+    <div id="horizon-custom" hidden><label>Width <input id="ratio-w" type="number" min="1" max="10000" value="3"></label>
+      <label>Height <input id="ratio-h" type="number" min="1" max="10000" value="2"></label></div>
+    <p class="mnote">Result preview · edges are filled automatically.</p><canvas class="mask-picker" id="horizon-result"></canvas>
+    <div class="del-actions"><button class="tbtn" id="horizon-cancel">Cancel</button><button class="tbtn primary" id="horizon-apply">Apply straighten &amp; crop</button></div>`);
   const cv=$('#horizon-guide'),k=Math.min(1,600/Math.max(src.width,src.height));cv.width=Math.round(src.width*k);cv.height=Math.round(src.height*k);
-  const ctx=cv.getContext('2d');let angle=null;
-  const draw=()=>{ctx.drawImage(src,0,0,cv.width,cv.height);if(points.length){ctx.strokeStyle='#50e3b0';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(points[0].x,points[0].y);ctx.lineTo(points[1]?.x??points[0].x+1,points[1]?.y??points[0].y+1);ctx.stroke();}};
-  const ready=a=>{angle=Math.max(-45,Math.min(45,a));$('#horizon-help').textContent='Correction '+angle.toFixed(1)+'°';$('#horizon-apply').disabled=false;};
+  const ctx=cv.getContext('2d'),fine=$('#horizon-fine'),ratio=$('#horizon-ratio');
+  const cropFor=()=>{
+    const v=ratio.value;
+    if(v==='current')return originalCrop;
+    const r=v==='original'?src.width/src.height:v==='custom'?Number($('#ratio-w').value)/Number($('#ratio-h').value):Number(v);
+    return centeredFit(src.width,src.height,r);
+  };
+  const draw=()=>{ctx.drawImage(src,0,0,cv.width,cv.height);
+    if(points.length){ctx.strokeStyle='#50e3b0';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(points[0].x,points[0].y);
+      ctx.lineTo(points[1]?.x??points[0].x+1,points[1]?.y??points[0].y+1);ctx.stroke();}};
+  const update=()=>{fine.value=angle;$('#horizon-deg').textContent=angle.toFixed(1)+'°';
+    drawStraightenPreview($('#horizon-result'),src,angle,cropFor());};
+  const ready=a=>{angle=Math.round(Math.max(-45,Math.min(45,a))*10)/10;update();};
   cv.onclick=e=>{const r=cv.getBoundingClientRect();if(points.length===2)points=[];
     points.push({x:(e.clientX-r.left)*cv.width/r.width,y:(e.clientY-r.top)*cv.height/r.height});
-    if(points.length===2){let a=Math.atan2(points[1].y-points[0].y,points[1].x-points[0].x)*180/Math.PI;while(a>90)a-=180;while(a< -90)a+=180;if(Math.abs(a)>45)a-=Math.sign(a)*90;ready(a);}draw();};
-  $('#horizon-detect').onclick=()=>{const d=ctx.getImageData(0,0,cv.width,cv.height);const r=estimateHorizon(d.data,cv.width,cv.height);
-    ready(r.angle);$('#horizon-help').textContent+=r.confidence<.08?' · Low confidence, check the result.':' · Check the result.';};
+    if(points.length===2){let a=Math.atan2(points[1].y-points[0].y,points[1].x-points[0].x)*180/Math.PI;
+      while(a>90)a-=180;while(a< -90)a+=180;if(Math.abs(a)>45)a-=Math.sign(a)*90;ready(a);
+      $('#horizon-help').textContent='Line correction selected.';}draw();};
+  $('#horizon-detect').onclick=()=>{
+    const raw=document.createElement('canvas');raw.width=cv.width;raw.height=cv.height;
+    const c=raw.getContext('2d',{willReadFrequently:true});c.drawImage(src,0,0,raw.width,raw.height);
+    const r=estimateHorizon(c.getImageData(0,0,raw.width,raw.height).data,raw.width,raw.height);
+    ready(r.angle);$('#horizon-help').textContent=r.confidence<.08?'Low confidence, check the result.':'Check the result.';};
+  fine.oninput=()=>{angle=+fine.value;update();};
+  ratio.onchange=()=>{$('#horizon-custom').hidden=ratio.value!=='custom';update();};
+  $('#ratio-w').oninput=$('#ratio-h').oninput=update;
   $('#horizon-cancel').onclick=closeModal;
-  $('#horizon-apply').onclick=()=>{if(angle===null)return;const ed=ensureEdit(id),before=cloneEdit(ed);ed.rotate=+angle.toFixed(1);ed.levelFit=true;
+  $('#horizon-apply').onclick=()=>{const ed=ensureEdit(id),before=cloneEdit(ed);ed.rotate=angle;ed.levelFit=true;ed.crop=cropFor();
+    const c=ed.crop,r=src.width*c.w/(src.height*c.h);
+    const opt=[...els.cropAspect.options].find(o=>o.value==='orig'?Math.abs(r-src.width/src.height)<.001:Number(o.value)>0 && Math.abs(Number(o.value)-r)<.001);
+    els.cropAspect.value=opt?.value||'free';state.cropAspect=opt?r:0;
     commitHistory(id,'hist.geom',before);saveSoon();closeModal();sync();scheduleRender();};
-  draw();
+  draw();update();
 }
 companion=initCompanion({getTheme:()=>currentTheme()==='creation'?creation:{pet:'cat'}});
