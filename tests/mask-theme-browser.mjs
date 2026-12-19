@@ -37,7 +37,7 @@ try {
   ok('Companion can be disabled',await ev("document.querySelector('.companion').hidden"));
   await ev("(()=>{const c=document.querySelector('#pet-enabled');c.checked=true;c.dispatchEvent(new Event('change'));})()");
   ok('Created theme persists',await ev("JSON.parse(localStorage.getItem('joy.creation.v1')).world==='custom'"));
-  const semantic=await ev(`(async()=>{const {segmentPerson,personSelection}=await import('./js/person-mask.js?v=67');const im=new Image();im.src='./assets/samples/portrait.jpg';await im.decode();const seg=await segmentPerson(im),m=personSelection(seg,'people');return {classes:seg.confidence.length,selected:m.reduce((a,b)=>a+(b>127),0)};})()`);
+  const semantic=await ev(`(async()=>{const {segmentPerson,personSelection}=await import('./js/person-mask.js?v=68');const im=new Image();im.src='./assets/samples/portrait.jpg';await im.decode();const seg=await segmentPerson(im),m=personSelection(seg,'people');return {classes:seg.confidence.length,selected:m.reduce((a,b)=>a+(b>127),0)};})()`);
   ok('People segmentation has soft edges',semantic.classes>=6 && semantic.selected>100,JSON.stringify(semantic));
   await ev("location.hash='#/library'");await wait(500);
   await ev(`(async()=>{const c=document.createElement('canvas');c.width=300;c.height=180;const x=c.getContext('2d');x.fillStyle='rgb(40,70,110)';x.fillRect(0,0,150,180);x.fillStyle='rgb(100,80,65)';x.fillRect(150,0,150,180);const b=await new Promise(r=>c.toBlob(r,'image/png'));const dt=new DataTransfer();dt.items.add(new File([b],'mask-test.png'));const el=document.querySelector('#joy-file-input');el.files=dt.files;el.dispatchEvent(new Event('change',{bubbles:true}));})()`);

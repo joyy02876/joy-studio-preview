@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {colorStats,matchAdjustments,luminanceMask,clippingPixels,hueBand} from '../js/photo-tools.js';
+const px=(...rgb)=>new Uint8ClampedArray([...rgb,255]);
+const a=colorStats(px(100,100,100)),b=colorStats(px(150,120,90));
+assert.deepEqual(matchAdjustments(a,a),{temp:0,tint:0,exposure:0,contrast:0,vibrance:0});
+assert(matchAdjustments(a,b).temp>0);
+assert.equal(hueBand(255,0,0),'red');assert.equal(hueBand(0,255,0),'green');assert.equal(hueBand(80,80,80),null);
+assert(luminanceMask(px(0,0,0),'shadows')[0]>240);
+assert(luminanceMask(px(255,255,255),'highlights')[0]>240);
+assert.equal(clippingPixels(px(255,10,10))[0],255);
+assert.equal(clippingPixels(px(0,0,0))[2],255);
+console.log('PASS color matching, color picker, luminance masks and clipping analysis');

@@ -1,38 +1,40 @@
-import {estimateHorizon,centeredFit,drawStraightenPreview} from './horizon.js?v=67';
-import {designThemeWithAssistant,readCreation,saveCreation,applyCreation} from './theme-studio.js?v=67';
-import {initCompanion} from './companion.js?v=67';
+let clippingOn=false;
+import {colorStats,matchAdjustments,luminanceMask,clippingPixels,hueBand} from './photo-tools.js?v=68';
+import {estimateHorizon,centeredFit,drawStraightenPreview} from './horizon.js?v=68';
+import {designThemeWithAssistant,readCreation,saveCreation,applyCreation} from './theme-studio.js?v=68';
+import {initCompanion} from './companion.js?v=68';
 let companion=null;
 import {decodeRaw} from './raw-decode.js';
-import { segmentPerson, personSelection } from './person-mask.js?v=67';
+import { segmentPerson, personSelection } from './person-mask.js?v=68';
 import { photoHash } from './similar-photos.js';
-import { buildSimilarityGroups } from './smartsort-engine.js?v=67';
+import { buildSimilarityGroups } from './smartsort-engine.js?v=68';
 import { suggestPresets } from './preset-suggestions.js';
-import { MASK_SIZE, selectRegion, suggestSeed, encodeMask, validMask, maskCanvas, paintMask, rotateMask } from './local-mask.js?v=67';
-import { BUILTIN_RECIPES, cleanRecipe, exportDimensions } from './export-recipes.js?v=67';
+import { MASK_SIZE, selectRegion, suggestSeed, encodeMask, validMask, maskCanvas, paintMask, rotateMask } from './local-mask.js?v=68';
+import { BUILTIN_RECIPES, cleanRecipe, exportDimensions } from './export-recipes.js?v=68';
 import { suggestLight } from './auto-light.js';
-import { Renderer, Renderer2D, webgl2Available, shaderExcerpt } from './gl.js?v=67';
-import { createSlider } from './sliders.js?v=67';
-import { parsePresetXmp, buildPresetXmp, ratingXmp, HSL_CHANNELS } from './xmp.js?v=67';
-import { t, getLang, setLang, applyI18n } from './i18n.js?v=67';
+import { Renderer, Renderer2D, webgl2Available, shaderExcerpt } from './gl.js?v=68';
+import { createSlider } from './sliders.js?v=68';
+import { parsePresetXmp, buildPresetXmp, ratingXmp, HSL_CHANNELS } from './xmp.js?v=68';
+import { t, getLang, setLang, applyI18n } from './i18n.js?v=68';
 const tN = (key, n, vars = {}) => t(n === 1 ? `${key}One` : key, { n, ...vars });
 import {
   listLocal, getLocal, putLocal, importFile, failedImportRecord, isSupported, canUseFs, listFolders, putFolder, removeFolderLocal,
   getCachedThumb, putCachedThumb, clearPhotos, clearThumbs, listDirectory, walkProject, findSidecar,
   ensurePermission, permissionState, verifyCopy, storageEstimate, removeLocal,
-} from './library.js?v=67';
-import { createWheel } from './wheels.js?v=67';
-import { CloudAccount } from './account.js?v=67';
-import { initSmartSort, openSmart, closeSmart, isSmartOpen, rerenderSmartSort } from './smartsort.js?v=67';
-import * as adaptive from './adaptive.js?v=67';
+} from './library.js?v=68';
+import { createWheel } from './wheels.js?v=68';
+import { CloudAccount } from './account.js?v=68';
+import { initSmartSort, openSmart, closeSmart, isSmartOpen, rerenderSmartSort } from './smartsort.js?v=68';
+import * as adaptive from './adaptive.js?v=68';
 import {
   initPhotoCoach, onPhotoChange, onLeaveEdit, openCoach, closeCoach, toggleCoach, isCoachOpen,
   getCoachCounts, rerenderCoach, guidancePaneHTML, bindGuidancePane, stopCoachPreview,
-} from './coach.js?v=67';
-import { mergeCoachFields } from './coach-engine.js?v=67';
-import { initConsistency, openConsistency, getConsistencySnapshot } from './consistency.js?v=67';
-import { mergeConsistencyFields } from './consistency-engine.js?v=67';
-import { PROFILE_LEGACY, PROFILE_STUDIO, PROFILE_PREF_KEY, normalizeProfile, profileFor } from './colour-profile.js?v=67';
-import * as rawdiag from './rawdiag.js?v=67';
+} from './coach.js?v=68';
+import { mergeCoachFields } from './coach-engine.js?v=68';
+import { initConsistency, openConsistency, getConsistencySnapshot } from './consistency.js?v=68';
+import { mergeConsistencyFields } from './consistency-engine.js?v=68';
+import { PROFILE_LEGACY, PROFILE_STUDIO, PROFILE_PREF_KEY, normalizeProfile, profileFor } from './colour-profile.js?v=68';
+import * as rawdiag from './rawdiag.js?v=68';
 
 const HSL_KEYS = HSL_CHANNELS.map(([key]) => key);
 const GRADES = ['shadows', 'midtones', 'highlights', 'global'];
@@ -1588,6 +1590,7 @@ function draw() {
   renderer.setParams(toGL(edit, state.current ? photoById(state.current) : null));
   renderer.setBypass(holdingOriginal);
   renderer.render();
+  updateClippingOverlay();
   updateMaskPreview(src, edit);
   syncDevTools();
   if (holdingOriginal) return;
@@ -1683,6 +1686,8 @@ function setCrop(on) {
   if (on && !state.current) return;
   state.cropMode = !!on;
   if (state.cropMode) {
+    const group=$('#develop-geometry');
+    if(group?.classList.contains('collapsed'))group.querySelector('.grp-toggle').click();
     state.compare = false;
     state.zoom100 = false;
     state.cropAspect = 0;
@@ -6855,9 +6860,13 @@ function buildMixer(host = els.panelScroll) {
   el.classList.add('subgroup');
   body.innerHTML = `<div class="mix-chips">${HSL_KEYS.map((k) =>
       `<button class="mix-chip ${k === state.activeMix ? 'on' : ''}" data-mix="${k}" style="--sw:${MIX_SWATCH[k]}"><i></i>${t(`mix.${k}`)}</button>`).join('')}</div>
+    <button class="tbtn" id="mix-pick" type="button">Pick colour from photo</button>
     <div class="tiny-note">${t('mix.hint')}</div>`;
   host.append(el);
 
+  body.querySelector('#mix-pick').onclick=()=>openColorPicker(band=>{
+    body.querySelector('[data-mix="'+band+'"]')?.click();
+  });
   body.querySelectorAll('.mix-chip').forEach((chip) => {
     chip.addEventListener('click', () => {
       state.activeMix = chip.dataset.mix;
@@ -7272,18 +7281,28 @@ function buildPanel() {
       <div class="preset-note" id="pp-note">${t('pp.note')}</div>
     </div>`;
   els.panelScroll.append(filters);
-  const quick=document.createElement('div');
-  quick.className='develop-quick-tools';
-  if(developCropTools) quick.append(developCropTools);
+  if (panelUI.geometry === undefined) panelUI.geometry=true;
+  const geometry=makePanelGroup('geometry','Crop, Frame & Geometry');
+  geometry.el.id='develop-geometry';els.panelScroll.append(geometry.el);
+  if(developCropTools)geometry.body.append(developCropTools);
+  geometry.el.querySelector('.grp-toggle').addEventListener('click',()=>{
+    if(geometry.el.classList.contains('collapsed')&&state.cropMode)setCrop(false);
+    else if(!geometry.el.classList.contains('collapsed')&&!state.cropMode&&state.current)setCrop(true);
+  });
+  if(panelUI.local===undefined)panelUI.local=true;
+  const local=makePanelGroup('local','Local masks');els.panelScroll.append(local.el);
   const subjects=document.createElement('div');subjects.className='develop-subject-tools';
-  subjects.innerHTML='<span>Local editing</span><div></div>';
-  quick.append(subjects);els.panelScroll.append(quick);
+  subjects.innerHTML='<div></div>';local.body.append(subjects);
   const maskButton=document.createElement('button');
   maskButton.type='button';maskButton.className='tbtn';maskButton.textContent='Subject mask…';
   maskButton.onclick=()=>openSubjectMask(0);subjects.lastElementChild.append(maskButton);
   const manageMasks=document.createElement('button');
   manageMasks.type='button';manageMasks.className='tbtn';manageMasks.textContent='Manage masks…';
   manageMasks.onclick=openMaskManager;subjects.lastElementChild.append(manageMasks);
+  const range=document.createElement('button');range.type='button';range.className='tbtn';
+  range.textContent='Luminance mask…';range.onclick=()=>openSubjectMask(-1,'shadows');subjects.lastElementChild.append(range);
+  const match=document.createElement('button');match.type='button';match.className='tbtn';
+  match.textContent='Reference color match…';match.onclick=openReferenceMatch;
   $('#pp-suggest').onclick = openPresetSuggestions;
   els.ppToggle = $('#pp-toggle');
   els.ppBody = $('#pp-body');
@@ -7414,6 +7433,7 @@ function buildPanel() {
   auto.onclick = autoLight;
   lightBody.prepend(auto);
   const colorBody = panelFor('color');
+  colorBody.prepend(match);
   buildWB(colorBody);
   buildCurveGroup();
   buildGrading();
@@ -9829,6 +9849,7 @@ function bindEvents() {
   els.pasteBtn.addEventListener('click', () => { toggleDevMenu(false); openPasteDialog(); });
   els.versionsBtn.addEventListener('click', () => { toggleDevMenu(false); openVersions(); });
 
+  $('#btn-clipping').onclick=()=>{clippingOn=!clippingOn;$('#btn-clipping').classList.toggle('on',clippingOn);$('#btn-clipping').setAttribute('aria-pressed',String(clippingOn));scheduleRender();};
   els.export.addEventListener('click', () => {if(state.current)openSave([state.current]);});
   els.exportVideo.addEventListener('click', openVideoExport);
 
@@ -11103,7 +11124,7 @@ function renderSettingsPane() {
         <div class="set-actions"><button class="tbtn" id="theme-designer">Design your theme…</button></div>
       </div>
       <details class="settings-disclosure">
-        <summary>Editing companion</summary>
+        <summary><span>✦ Editing companion</span><span class="disclosure-action">Options <b aria-hidden="true">⌄</b></span></summary>
         <div class="set-group"><p class="set-lead">A little friend for your editing workspace.</p>
         <label class="mask-field"><input type="checkbox" id="pet-enabled" ${companion?.preferences().enabled?'checked':''}> Show companion</label>
         <label class="mask-field"><input type="checkbox" id="pet-quiet" ${companion?.preferences().quiet?'checked':''}> Quiet messages</label>
@@ -12200,7 +12221,7 @@ function openMaskManager() {
     commitHistory(id,'hist.localMask',before);saveStore();scheduleRender();openMaskManager();
   };
 }
-function openSubjectMask(index=0) {
+function openSubjectMask(index=0,initialRange=null) {
   if (!state.current || !currentImage) return;
   const id = state.current, edit = ensureEdit(id), source = levelSource(editOrientedSource(edit),edit);
   if (!source) { toast('No preview available for selection.'); return; }
@@ -12232,7 +12253,9 @@ function openSubjectMask(index=0) {
     <div class="mask-options" id="mask-semantic">
       ${[['people','People'],['face','Face'],['skin','Skin'],['hair','Hair'],['clothes','Clothes'],['background','Background']].map(([k,n])=>`<button class="tbtn" data-person="${k}">${n}</button>`).join('')}
     </div><p class="mnote" id="mask-status" role="status">Choose an automatic selection or use the colour picker.</p>
-    <div class="mask-options">
+    <div class="mask-options" aria-label="Luminance range">
+      ${[['shadows','Shadows'],['midtones','Midtones'],['highlights','Highlights']].map(([k,n])=>`<button class="tbtn" data-luma="${k}">${n}</button>`).join('')}
+    </div><div class="mask-options">
       <button class="tbtn" id="mask-find">Suggest colour region</button>
       <button class="tbtn" id="mask-clear">Clear selection</button>
       <button class="tbtn" id="mask-add">Brush add</button><button class="tbtn" id="mask-erase">Brush erase</button>
@@ -12330,6 +12353,15 @@ function openSubjectMask(index=0) {
     refresh();
   };
   const status=$('#mask-status');
+  const chooseRange=range=>{
+    request++;loading.hidden=true;cv.removeAttribute('aria-busy');
+    draft.kind='luma-'+range;draft.data=encodeMask(luminanceMask(pixels,range));
+    status.textContent='Luminance range selected. Adjust the local sliders to refine it.';
+    for(const b of document.querySelectorAll('[data-luma]'))b.classList.toggle('primary',b.dataset.luma===range);
+    for(const b of document.querySelectorAll('[data-person]'))b.classList.remove('primary');
+    refresh();
+  };
+  for(const b of document.querySelectorAll('[data-luma]'))b.onclick=()=>chooseRange(b.dataset.luma);
   const choose=async kind=>{
     const ticket=++request;
     status.textContent='Analyzing people on this device…';
@@ -12379,7 +12411,7 @@ function openSubjectMask(index=0) {
   $('#mask-apply').onclick = () => apply(validMask(draft));
   if ($('#mask-remove')) $('#mask-remove').onclick = () => apply(null);
   refresh();
-  if(!existing) choose('people');
+  if(initialRange)chooseRange(initialRange);else if(!existing) choose('people');
 }
 
 const EXPORT_RECIPE_KEY = 'joy.export.recipes.v1';
@@ -12452,6 +12484,93 @@ async function findSimilarPhotos() {
     closeModal();setLibCollection('all');
     lib.sel=new Set(ids.map(id=>'p:'+id));renderLibrary();
     toast(`${ids.length} photos selected for review.`);
+  };
+}
+
+function toolPixels(image,width=128,height=128) {
+  const c=document.createElement('canvas');c.width=width;c.height=height;
+  const ctx=c.getContext('2d',{willReadFrequently:true});ctx.drawImage(image,0,0,width,height);
+  return {canvas:c,data:ctx.getImageData(0,0,width,height).data};
+}
+function updateClippingOverlay() {
+  const overlay=$('#clip-overlay'),src=els.canvas;
+  if(!overlay)return;
+  overlay.hidden=!clippingOn||state.compare||state.cropMode||holdingOriginal||!src.width||!src.height;
+  const legend=$('#clip-legend');if(legend)legend.hidden=overlay.hidden;
+  if(overlay.hidden)return;
+  try {
+    const k=Math.min(1,512/Math.max(src.width,src.height)),w=Math.max(1,Math.round(src.width*k)),h=Math.max(1,Math.round(src.height*k));
+    const {data}=toolPixels(src,w,h);overlay.width=w;overlay.height=h;
+    const ctx=overlay.getContext('2d'),im=ctx.createImageData(w,h);im.data.set(clippingPixels(data));ctx.putImageData(im,0,0);
+  } catch {overlay.hidden=true;}
+}
+function openColorPicker(onPick) {
+  if(!state.current||!els.canvas.width)return;
+  const src=els.canvas,k=Math.min(1,700/Math.max(src.width,src.height));
+  const {canvas,data}=toolPixels(src,Math.max(1,Math.round(src.width*k)),Math.max(1,Math.round(src.height*k)));
+  openModal('<h3>Pick a colour</h3><p class="mnote">Click a coloured area to select its colour mixer channel.</p><div id="color-pick-host"></div><p class="mnote" id="color-pick-status">Choose a point on the photo.</p><button class="tbtn" id="color-pick-close">Cancel</button>');
+  canvas.className='mask-picker';$('#color-pick-host').append(canvas);
+  canvas.onclick=e=>{
+    const r=canvas.getBoundingClientRect(),x=clamp(Math.floor((e.clientX-r.left)/r.width*canvas.width),0,canvas.width-1),
+      y=clamp(Math.floor((e.clientY-r.top)/r.height*canvas.height),0,canvas.height-1),i=(y*canvas.width+x)*4;
+    const band=hueBand(data[i],data[i+1],data[i+2]);
+    if(!band){$('#color-pick-status').textContent='This area is nearly neutral. Choose a more colourful point.';return;}
+    closeModal();onPick(band);toast('Colour mixer channel selected.');
+  };
+  $('#color-pick-close').onclick=closeModal;
+}
+function openReferenceMatch() {
+  if(!state.current||!els.canvas.width)return;
+  const id=state.current,base=cloneEdit(ensureEdit(id)),source=colorStats(toolPixels(els.canvas).data);
+  const refs=photos.filter(p=>p.id!==id&&!p.failed);
+  openModal(`<div class="reference-match"><span class="theme-eyebrow">Colour tools</span><h3>Reference color match</h3>
+    <p class="mnote">Match the overall colour and tone of a reference image. References stay on this device.</p>
+    <label class="mask-field">Catalog reference <select id="ref-photo"><option value="">Choose a photo</option>
+    ${refs.map(p=>`<option value="${esc(p.id)}">${esc(p.title||p.originalName||p.id)}</option>`).join('')}</select></label>
+    <label class="mask-field">Or choose a file <input id="ref-file" type="file" accept="image/*"></label>
+    <div class="reference-preview"><canvas id="ref-thumb" width="160" height="100"></canvas><span id="ref-status" role="status">Choose a reference to preview.</span></div>
+    <label class="mask-field">Match strength <input id="ref-strength" type="range" min="0" max="100" value="65"><output id="ref-value">65%</output></label>
+    <div class="del-actions"><button class="tbtn" id="ref-cancel">Cancel</button><button class="tbtn primary" id="ref-apply" disabled>Apply match</button></div></div>`);
+  let delta=null,ticket=0;
+  const clear=()=>{if(state.preview?.reference){state.preview=null;scheduleRender();}};
+  modalCleanup=clear;
+  const makeEdit=()=>{
+    const next=cloneEdit(base),strength=+$('#ref-strength').value/100;
+    if(delta)for(const [k,v] of Object.entries(delta))next[k]=clamp(next[k]+v*strength,k==='exposure'?-4:-100,k==='exposure'?4:100);
+    if(delta&&strength>0)next.wbMode='custom';
+    return next;
+  };
+  const preview=()=>{
+    $('#ref-value').textContent=$('#ref-strength').value+'%';
+    if(delta&&state.current===id){state.preview={id:'reference',reference:true,photo:id,edit:makeEdit()};scheduleRender();}
+  };
+  const load=async(getImage)=>{
+    const seq=++ticket;delta=null;clear();$('#ref-apply').disabled=true;$('#ref-status').textContent='Loading reference…';
+    try {
+      const image=await getImage();
+      if(seq!==ticket||!$('#ref-status')?.isConnected)return;
+      const sample=toolPixels(image);delta=matchAdjustments(source,colorStats(sample.data));
+      if(!delta)throw new Error('Empty reference');
+      const c=$('#ref-thumb'),ctx=c.getContext('2d');ctx.clearRect(0,0,c.width,c.height);
+      const k=Math.min(c.width/image.width,c.height/image.height),w=image.width*k,h=image.height*k;
+      ctx.drawImage(image,(c.width-w)/2,(c.height-h)/2,w,h);
+      $('#ref-status').textContent='Live preview on the photo. Adjust the strength to taste.';
+      $('#ref-apply').disabled=false;preview();
+    } catch {if(seq===ticket&&$('#ref-status'))$('#ref-status').textContent='Could not read this reference image.';}
+  };
+  $('#ref-photo').onchange=e=>{
+    const p=photoById(e.target.value);if(!p)return;
+    $('#ref-file').value='';load(()=>loadImage(p.large||p.thumb));
+  };
+  $('#ref-file').onchange=e=>{
+    const file=e.target.files[0];if(!file)return;
+    $('#ref-photo').value='';load(async()=>{const url=URL.createObjectURL(file);try{return await loadImage(url);}finally{URL.revokeObjectURL(url);}});
+  };
+  $('#ref-strength').oninput=preview;$('#ref-cancel').onclick=closeModal;
+  $('#ref-apply').onclick=()=>{
+    if(!delta||state.current!==id)return;
+    const next=makeEdit(),ed=ensureEdit(id),before=cloneEdit(ed);
+    Object.assign(ed,next);clear();commitHistory(id,'hist.colorMatch',before);saveSoon();closeModal();syncPanel();scheduleRender();toast('Reference match applied.');
   };
 }
 
