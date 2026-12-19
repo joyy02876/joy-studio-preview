@@ -5,34 +5,34 @@ let companion=null;
 import {decodeRaw} from './raw-decode.js';
 import { segmentPerson, personSelection } from './person-mask.js';
 import { photoHash } from './similar-photos.js';
-import { buildSimilarityGroups } from './smartsort-engine.js?v=63';
+import { buildSimilarityGroups } from './smartsort-engine.js?v=64';
 import { suggestPresets } from './preset-suggestions.js';
 import { MASK_SIZE, selectRegion, suggestSeed, encodeMask, validMask, maskCanvas, paintMask } from './local-mask.js';
 import { BUILTIN_RECIPES, cleanRecipe, exportDimensions } from './export-recipes.js';
 import { suggestLight } from './auto-light.js';
-import { Renderer, Renderer2D, webgl2Available, shaderExcerpt } from './gl.js?v=63';
-import { createSlider } from './sliders.js?v=63';
-import { parsePresetXmp, buildPresetXmp, ratingXmp, HSL_CHANNELS } from './xmp.js?v=63';
-import { t, getLang, setLang, applyI18n } from './i18n.js?v=63';
+import { Renderer, Renderer2D, webgl2Available, shaderExcerpt } from './gl.js?v=64';
+import { createSlider } from './sliders.js?v=64';
+import { parsePresetXmp, buildPresetXmp, ratingXmp, HSL_CHANNELS } from './xmp.js?v=64';
+import { t, getLang, setLang, applyI18n } from './i18n.js?v=64';
 const tN = (key, n, vars = {}) => t(n === 1 ? `${key}One` : key, { n, ...vars });
 import {
   listLocal, getLocal, putLocal, importFile, failedImportRecord, isSupported, canUseFs, listFolders, putFolder, removeFolderLocal,
   getCachedThumb, putCachedThumb, clearPhotos, clearThumbs, listDirectory, walkProject, findSidecar,
   ensurePermission, permissionState, verifyCopy, storageEstimate, removeLocal,
-} from './library.js?v=63';
-import { createWheel } from './wheels.js?v=63';
-import { CloudAccount } from './account.js?v=63';
-import { initSmartSort, openSmart, closeSmart, isSmartOpen, rerenderSmartSort } from './smartsort.js?v=63';
-import * as adaptive from './adaptive.js?v=63';
+} from './library.js?v=64';
+import { createWheel } from './wheels.js?v=64';
+import { CloudAccount } from './account.js?v=64';
+import { initSmartSort, openSmart, closeSmart, isSmartOpen, rerenderSmartSort } from './smartsort.js?v=64';
+import * as adaptive from './adaptive.js?v=64';
 import {
   initPhotoCoach, onPhotoChange, onLeaveEdit, openCoach, closeCoach, toggleCoach, isCoachOpen,
   getCoachCounts, rerenderCoach, guidancePaneHTML, bindGuidancePane,
-} from './coach.js?v=63';
-import { mergeCoachFields } from './coach-engine.js?v=63';
-import { initConsistency, openConsistency, getConsistencySnapshot } from './consistency.js?v=63';
-import { mergeConsistencyFields } from './consistency-engine.js?v=63';
-import { PROFILE_LEGACY, PROFILE_STUDIO, PROFILE_PREF_KEY, normalizeProfile, profileFor } from './colour-profile.js?v=63';
-import * as rawdiag from './rawdiag.js?v=63';
+} from './coach.js?v=64';
+import { mergeCoachFields } from './coach-engine.js?v=64';
+import { initConsistency, openConsistency, getConsistencySnapshot } from './consistency.js?v=64';
+import { mergeConsistencyFields } from './consistency-engine.js?v=64';
+import { PROFILE_LEGACY, PROFILE_STUDIO, PROFILE_PREF_KEY, normalizeProfile, profileFor } from './colour-profile.js?v=64';
+import * as rawdiag from './rawdiag.js?v=64';
 
 const HSL_KEYS = HSL_CHANNELS.map(([key]) => key);
 const GRADES = ['shadows', 'midtones', 'highlights', 'global'];
@@ -9614,6 +9614,14 @@ function bindEvents() {
     drawGuides();
   });
   els.cropAspect.addEventListener('change', setAspect);
+  // A cached older page can load the newest module from GitHub Pages.
+  // Supply the crop controls before binding when that happens.
+  if (!$('#horizon-angle') && els.cropBar) {
+    els.cropBar.insertAdjacentHTML('afterbegin', `<label class="horizon-control">Horizon
+      <input id="horizon-angle" type="range" min="-45" max="45" step=".1" value="0"><output id="horizon-value">0°</output></label>
+      <button class="tbtn" id="horizon-auto" type="button">Auto level</button>
+      <label class="switch"><span>Fill edges</span><input id="horizon-fill" type="checkbox" checked></label>`);
+  }
   const horizon=$('#horizon-angle'),fill=$('#horizon-fill'),value=$('#horizon-value');
   let horizonBefore=null;
   const syncHorizon=()=>{
@@ -9627,16 +9635,17 @@ function bindEvents() {
     e.rotate=+horizon.value;e.levelFit=fill.checked;
     value.textContent=e.rotate.toFixed(1)+'°';scheduleRender();saveSoon();
   });
-  horizon.addEventListener('change',()=>{
+  horizon?.addEventListener('change',()=>{
     if(horizonBefore && state.current)commitHistory(state.current,'hist.geom',horizonBefore);
     horizonBefore=null;
   });
-  fill.addEventListener('change',()=>{
+  fill?.addEventListener('change',()=>{
     if(!state.current)return;
     const e=ensureEdit(state.current),before=cloneEdit(e);e.levelFit=fill.checked;
     commitHistory(state.current,'hist.geom',before);scheduleRender();saveSoon();
   });
-  $('#horizon-auto').onclick=()=>openHorizonGuide(syncHorizon);
+  const autoHorizon=$('#horizon-auto');
+  if(autoHorizon) autoHorizon.onclick=()=>openHorizonGuide(syncHorizon);
 
   els.cropUi.addEventListener('pointerdown', cropDown);
   els.cropUi.addEventListener('pointermove', cropMove);
