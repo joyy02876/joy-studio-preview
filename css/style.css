@@ -2492,3 +2492,4 @@ body.cine .topbar, body.cine .hintbar { display: none; }
 .suggested-looks small { display:block; color:var(--dim); }
 .similar-results { max-height:50vh; overflow:auto; }
 .similar-group h4 { margin:.7rem 0 .3rem; }
+.mask-options{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}

@@ -1,0 +1,31 @@
+const CDP=process.env.JOY_CDP||'http://127.0.0.1:9223';
+const BASE=process.env.JOY_BASE||'http://127.0.0.1:4173/index.html';
+const ver=await (await fetch((CDP+'/json/version'))).json();
+const bws=new WebSocket(ver.webSocketDebuggerUrl);let bid=0;const bp=new Map();
+const bsend=(m,p={})=>new Promise((res,rej)=>{const i=++bid;bp.set(i,{res,rej});bws.send(JSON.stringify({id:i,method:m,params:p}));});
+bws.addEventListener('message',e=>{const m=JSON.parse(e.data);if(m.id&&bp.has(m.id)){const p=bp.get(m.id);bp.delete(m.id);m.error?p.rej(new Error(JSON.stringify(m.error))):p.res(m.result);}});
+await new Promise(r=>bws.addEventListener('open',r));
+const ctx=(await bsend('Target.createBrowserContext',{disposeOnDetach:true})).browserContextId;
+const {targetId}=await bsend('Target.createTarget',{url:'about:blank',browserContextId:ctx});
+const page=(await (await fetch((CDP+'/json'))).json()).find(t=>t.id===targetId);
+const ws=new WebSocket(page.webSocketDebuggerUrl);let id=0;const pend=new Map();const errors=[];
+const send=(m,p={})=>new Promise((res,rej)=>{const i=++id;pend.set(i,{res,rej});ws.send(JSON.stringify({id:i,method:m,params:p}));});
+ws.addEventListener('message',e=>{const m=JSON.parse(e.data);if(m.id&&pend.has(m.id)){const p=pend.get(m.id);pend.delete(m.id);m.error?p.rej(new Error(JSON.stringify(m.error))):p.res(m.result);}else if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.text);});
+await new Promise(r=>ws.addEventListener('open',r));
+await send('Runtime.enable');await send('Page.enable');await send('DOM.enable');
+await send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const ev=async x=>{const r=await send('Runtime.evaluate',{expression:x,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw new Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text);return r.result.value;};
+const poll=async(e,ms=20000)=>{const t=Date.now();while(Date.now()-t<ms){if(await ev(e))return true;await wait(200);}throw new Error('poll '+e);};
+let pass=0;const fails=[];const ok=(n,c,x='')=>{if(c){pass++;console.log('PASS',n);}else{fails.push(n);console.log('FAIL',n,x);}};
+await send('Page.navigate',{url:`${BASE}?skipintro=1#/library`});
+await send('Page.navigate',{url:BASE+'?skipintro=1#/library'});
+await poll("!!document.querySelector('#joy-file-input')",30000);
+try {
+  const raw=await ev(`(async()=>{try{const {decodeRaw}=await import('./js/raw-decode.js');const f=await (await fetch('./test-camera.cr2')).blob();const d=await decodeRaw(f,1200);const c=d.source;const px=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let sum=0;for(let i=0;i<px.length;i+=4)sum+=px[i]+px[i+1]+px[i+2];const r={w:d.width,h:d.height,sw:d.sourceWidth,sh:d.sourceHeight,mean:sum/(px.length*.75)};d.release();return r;}catch(e){return {error:String(e)}}})()`);
+  console.log('RAW',raw);ok('Real camera RAW decoded',raw.sw>1200 && raw.mean>5 && raw.mean<250,raw);
+  const seg=await ev(`(async()=>{try{const {segmentPerson,personSelection}=await import('./js/person-mask.js');const img=new Image();img.src='./assets/samples/portrait.jpg';await img.decode();const s=await segmentPerson(img);const counts={};for(const n of s.labels)counts[n]=(counts[n]||0)+1;const a=personSelection(s,'people');return {width:s.width,height:s.height,counts,selected:a.reduce((x,y)=>x+(y>127),0)};}catch(e){return {error:String(e),stack:e.stack}}})()`);
+  console.log('SEG',seg);ok('People segmentation returns a mask',seg.selected>100,seg);
+} catch(e){console.log('FATAL',String(e));fails.push(String(e));}
+console.log(pass+' passed, '+fails.length+' failed');
+await bsend('Target.disposeBrowserContext',{browserContextId:ctx});process.exit(fails.length?1:0);

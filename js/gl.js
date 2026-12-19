@@ -17,7 +17,7 @@ out vec4 outColor;
 uniform sampler2D u_tex;
 uniform vec2 u_res;
 uniform float u_bypass;
-uniform float u_profile;
+uniform float u_profile, u_rawTone;
 uniform float u_ev, u_contrast, u_highlights, u_shadows, u_whites, u_blacks;
 uniform float u_temp, u_tint, u_vibrance, u_saturation;
 uniform float u_vignette, u_grain, u_bw;
@@ -251,7 +251,18 @@ void main() {
   vec3 c = c0;
 
   vec3 l;
-  if (u_profile > 0.5) {
+  if (u_rawTone > 0.5) {
+    l = srgb2lin59(c);
+    l *= vec3((1.0 + 0.35*u_temp)*(1.0 + 0.06*u_tint), 1.0-0.12*u_tint,
+              (1.0-0.35*u_temp)*(1.0+0.06*u_tint));
+    l *= pow(2.0,u_ev);
+    float lum = dot(l,vec3(0.2126,0.7152,0.0722));
+    float strength = clamp(max(u_ev,0.0)*0.4+abs(u_temp)*0.06+abs(u_tint)*0.03,0.0,1.0);
+    float over = max(lum-0.75,0.0);
+    float mapped = min(lum,0.75)+0.25*(1.0-exp(-over/0.25));
+    l *= mix(1.0,mapped/max(lum,0.000001),strength);
+    c = lin2srgb59(l);
+  } else if (u_profile > 0.5) {
     l = srgb2lin59(c);
     l.r *= 1.0 + 0.35 * u_temp;
     l.b *= 1.0 - 0.35 * u_temp;
@@ -271,11 +282,21 @@ void main() {
     c = toSrgb(l);
   }
 
-  c += u_shadows * 0.45 * pow(1.0 - clamp(c, 0.0, 1.0), vec3(2.0));
-  c += u_highlights * 0.45 * pow(clamp(c, 0.0, 1.0), vec3(2.0));
-  c += u_whites * 0.35 * smoothstep(0.55, 1.0, clamp(c, 0.0, 1.0));
-  c += u_blacks * 0.35 * (1.0 - smoothstep(0.0, 0.55, clamp(c, 0.0, 1.0)));
-  c = (c - 0.5) * (1.0 + u_contrast * 1.2) + 0.5;
+  if (u_rawTone > 0.5) {
+    float y = clamp(luma(c),0.0,1.0);
+    float d = u_shadows*0.28*(1.0-smoothstep(0.0,0.55,y))
+      + u_highlights*0.28*smoothstep(0.45,1.0,y)
+      + u_whites*0.20*smoothstep(0.75,1.0,y)
+      + u_blacks*0.16*(1.0-smoothstep(0.0,0.25,y));
+    c += d;
+    c = (c-0.5)*(1.0+u_contrast*0.8)+0.5;
+  } else {
+    c += u_shadows * 0.45 * pow(1.0 - clamp(c, 0.0, 1.0), vec3(2.0));
+    c += u_highlights * 0.45 * pow(clamp(c, 0.0, 1.0), vec3(2.0));
+    c += u_whites * 0.35 * smoothstep(0.55, 1.0, clamp(c, 0.0, 1.0));
+    c += u_blacks * 0.35 * (1.0 - smoothstep(0.0, 0.55, clamp(c, 0.0, 1.0)));
+    c = (c - 0.5) * (1.0 + u_contrast * 1.2) + 0.5;
+  }
 
   float g = luma(c);
   vec3 chroma = c - g;
@@ -375,7 +396,7 @@ void main() {
 const UNIFORMS = [
   'u_ev', 'u_contrast', 'u_highlights', 'u_shadows', 'u_whites', 'u_blacks',
   'u_temp', 'u_tint', 'u_vibrance', 'u_saturation', 'u_vignette', 'u_grain',
-  'u_bw', 'u_bypass', 'u_profile', 'u_res', 'u_tex',
+  'u_bw', 'u_bypass', 'u_profile', 'u_rawTone', 'u_res', 'u_tex',
   'u_hslHue', 'u_hslSat', 'u_hslLum', 'u_grade', 'u_gradeBlend', 'u_gradeBalance',
   'u_curve', 'u_curveOn',
   'u_glow', 'u_glowRadius', 'u_glowThreshold', 'u_glowSoft', 'u_glowProtect',
@@ -577,6 +598,7 @@ export class Renderer {
     gl.uniform2f(this.u.u_res, this.canvas.width, this.canvas.height);
     gl.uniform1f(this.u.u_bypass, this.bypass ? 1 : 0);
     gl.uniform1f(this.u.u_profile, p.profile59 ? 1 : 0);
+    gl.uniform1f(this.u.u_rawTone, p.rawTone ? 1 : 0);
     gl.uniform1f(this.u.u_ev, p.ev || 0);
     gl.uniform1f(this.u.u_contrast, p.contrast || 0);
     gl.uniform1f(this.u.u_highlights, p.highlights || 0);
@@ -886,7 +908,7 @@ function applyPipeline(data, width, height, p, bypass, lut, y0 = 0, y1 = height)
       }
       let r = br, g = bg, b = bb;
       if (!bypass) {
-        const studio = !!p.profile59;
+        const studio = !!p.profile59 || !!p.rawTone;
         let lr, lg, lbB;
         if (studio) {
           lr = r <= 0.04045 ? r / 12.92 : Math.pow((r + 0.055) / 1.055, 2.4);
@@ -905,7 +927,15 @@ function applyPipeline(data, width, height, p, bypass, lut, y0 = 0, y1 = height)
         lr *= evGain;
         lg *= evGain;
         lbB *= evGain;
-        if (studio) {
+        if (p.rawTone) {
+          const lum=luminance(lr,lg,lbB);
+          const strength=clamp01(Math.max(ev,0)*0.4+Math.abs(temp)*0.06+Math.abs(tint)*0.03);
+          const over=Math.max(lum-0.75,0);
+          const mapped=Math.min(lum,0.75)+0.25*(1-Math.exp(-over/0.25));
+          const scale=1+strength*(mapped/Math.max(lum,0.000001)-1);
+          const enc=v=>v*scale<=0.0031308 ? v*scale*12.92 : 1.055*Math.pow(Math.max(0,v*scale),1/2.4)-0.055;
+          r=enc(lr);g=enc(lg);b=enc(lbB);
+        } else if (studio) {
           const sh = 0.72, span = 1 - sh;
           lr = Math.min(lr, sh) + span * (1 - Math.exp(-Math.max(lr - sh, 0) / span));
           lg = Math.min(lg, sh) + span * (1 - Math.exp(-Math.max(lg - sh, 0) / span));
@@ -922,6 +952,15 @@ function applyPipeline(data, width, height, p, bypass, lut, y0 = 0, y1 = height)
           b = Math.pow(Math.max(lbB, 0), 1 / 2.2);
         }
 
+        if(p.rawTone) {
+          const y=clamp01(luminance(r,g,b));
+          const d=shadows*0.28*(1-smoothstep(0,0.55,y))
+            +highlights*0.28*smoothstep(0.45,1,y)+whites*0.20*smoothstep(0.75,1,y)
+            +blacks*0.16*(1-smoothstep(0,0.25,y));
+          r=(r+d-0.5)*(1+contrast*0.8)+0.5;
+          g=(g+d-0.5)*(1+contrast*0.8)+0.5;
+          b=(b+d-0.5)*(1+contrast*0.8)+0.5;
+        } else {
         r += shadows * 0.45 * Math.pow(1 - clamp01(r), 2);
         g += shadows * 0.45 * Math.pow(1 - clamp01(g), 2);
         b += shadows * 0.45 * Math.pow(1 - clamp01(b), 2);
@@ -937,6 +976,7 @@ function applyPipeline(data, width, height, p, bypass, lut, y0 = 0, y1 = height)
         r = (r - 0.5) * (1 + contrast * 1.2) + 0.5;
         g = (g - 0.5) * (1 + contrast * 1.2) + 0.5;
         b = (b - 0.5) * (1 + contrast * 1.2) + 0.5;
+        }
 
         const gl0 = luminance(r, g, b);
         const cmax = Math.max(r, g, b) - Math.min(r, g, b);

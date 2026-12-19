@@ -1,32 +1,34 @@
+import {decodeRaw} from './raw-decode.js';
+import { segmentPerson, personSelection } from './person-mask.js';
 import { photoHash } from './similar-photos.js';
-import { buildSimilarityGroups } from './smartsort-engine.js?v=61';
+import { buildSimilarityGroups } from './smartsort-engine.js?v=62';
 import { suggestPresets } from './preset-suggestions.js';
-import { MASK_SIZE, selectRegion, suggestSeed, encodeMask, validMask, maskCanvas } from './local-mask.js';
+import { MASK_SIZE, selectRegion, suggestSeed, encodeMask, validMask, maskCanvas, paintMask } from './local-mask.js';
 import { BUILTIN_RECIPES, cleanRecipe, exportDimensions } from './export-recipes.js';
 import { suggestLight } from './auto-light.js';
-import { Renderer, Renderer2D, webgl2Available, shaderExcerpt } from './gl.js?v=61';
-import { createSlider } from './sliders.js?v=61';
-import { parsePresetXmp, buildPresetXmp, ratingXmp, HSL_CHANNELS } from './xmp.js?v=61';
-import { t, getLang, setLang, applyI18n } from './i18n.js?v=61';
+import { Renderer, Renderer2D, webgl2Available, shaderExcerpt } from './gl.js?v=62';
+import { createSlider } from './sliders.js?v=62';
+import { parsePresetXmp, buildPresetXmp, ratingXmp, HSL_CHANNELS } from './xmp.js?v=62';
+import { t, getLang, setLang, applyI18n } from './i18n.js?v=62';
 const tN = (key, n, vars = {}) => t(n === 1 ? `${key}One` : key, { n, ...vars });
 import {
   listLocal, getLocal, putLocal, importFile, failedImportRecord, isSupported, canUseFs, listFolders, putFolder, removeFolderLocal,
   getCachedThumb, putCachedThumb, clearPhotos, clearThumbs, listDirectory, walkProject, findSidecar,
   ensurePermission, permissionState, verifyCopy, storageEstimate, removeLocal,
-} from './library.js?v=61';
-import { createWheel } from './wheels.js?v=61';
-import { CloudAccount } from './account.js?v=61';
-import { initSmartSort, openSmart, closeSmart, isSmartOpen, rerenderSmartSort } from './smartsort.js?v=61';
-import * as adaptive from './adaptive.js?v=61';
+} from './library.js?v=62';
+import { createWheel } from './wheels.js?v=62';
+import { CloudAccount } from './account.js?v=62';
+import { initSmartSort, openSmart, closeSmart, isSmartOpen, rerenderSmartSort } from './smartsort.js?v=62';
+import * as adaptive from './adaptive.js?v=62';
 import {
   initPhotoCoach, onPhotoChange, onLeaveEdit, openCoach, closeCoach, toggleCoach, isCoachOpen,
   getCoachCounts, rerenderCoach, guidancePaneHTML, bindGuidancePane,
-} from './coach.js?v=61';
-import { mergeCoachFields } from './coach-engine.js?v=61';
-import { initConsistency, openConsistency, getConsistencySnapshot } from './consistency.js?v=61';
-import { mergeConsistencyFields } from './consistency-engine.js?v=61';
-import { PROFILE_LEGACY, PROFILE_STUDIO, PROFILE_PREF_KEY, normalizeProfile, profileFor } from './colour-profile.js?v=61';
-import * as rawdiag from './rawdiag.js?v=61';
+} from './coach.js?v=62';
+import { mergeCoachFields } from './coach-engine.js?v=62';
+import { initConsistency, openConsistency, getConsistencySnapshot } from './consistency.js?v=62';
+import { mergeConsistencyFields } from './consistency-engine.js?v=62';
+import { PROFILE_LEGACY, PROFILE_STUDIO, PROFILE_PREF_KEY, normalizeProfile, profileFor } from './colour-profile.js?v=62';
+import * as rawdiag from './rawdiag.js?v=62';
 
 const HSL_KEYS = HSL_CHANNELS.map(([key]) => key);
 const GRADES = ['shadows', 'midtones', 'highlights', 'global'];
@@ -220,7 +222,7 @@ function newEdit() {
     flipH: false, flipV: false, orientation: 0, lensCorr: false,
     wbMode: 'shot', profile: PROFILE_LEGACY,
     hsl: hslZero(), grading: gradeZero(), curves: identityCurves(),
-    crop: { x: 0, y: 0, w: 1, h: 1 }, mask: null,
+    crop: { x: 0, y: 0, w: 1, h: 1 }, mask: null, extraMasks: [],
   };
 }
 
@@ -1031,6 +1033,7 @@ function normalizeEdit(raw = {}) {
   e.curves = normCurves(raw.curves || (Array.isArray(raw.curve) ? { rgb: raw.curve } : null));
   e.crop = normCrop(raw.crop);
   e.mask = validMask(raw.mask);
+  e.extraMasks = e.mask && Array.isArray(raw.extraMasks) ? raw.extraMasks.slice(0,4).map(validMask).filter(Boolean) : [];
   if (raw.hsl) {
     for (const c of HSL_KEYS) {
       const v = raw.hsl[c];
@@ -1089,6 +1092,7 @@ function applyEdit(target, source) {
   target.hsl = next.hsl;
   target.grading = next.grading;
   target.mask = next.mask;
+  target.extraMasks = next.extraMasks;
   if (source && source.crop) target.crop = next.crop;
   return target;
 }
@@ -1138,7 +1142,7 @@ function toGL(edit, photo = null) {
   const p = photo || (state.current ? photoById(state.current) : null);
   const lens = e.lensCorr ? lensCorrectionFor(p) : null;
   return {
-    mask: e.mask, maskCrop: e.crop, maskOrientation: e.orientation,
+    mask: e.mask, extraMasks:e.extraMasks, maskCrop: e.crop, maskOrientation: e.orientation,
     ev: e.exposure,
     contrast: e.contrast / 100,
     highlights: e.highlights / 100,
@@ -1188,6 +1192,7 @@ function toGL(edit, photo = null) {
     nrCSmooth: e.nrColorSmooth / 100,
     ca: e.ca / 100,
     profile59: e.profile === PROFILE_STUDIO,
+    rawTone: p?.previewFrom === 'libraw',
     vigCorr: clamp(e.vigCorr / 100 + (lens ? lens.vig : 0), -1, 1),
     rot: e.rotate,
     perspV: e.perspV / 100,
@@ -1357,21 +1362,27 @@ function use2DForExport() {
 
 function renderToCompat(img, params, w, h, bypass = false) {
   if (!params.mask || bypass) return renderUnmasked(img, params, w, h, bypass);
-  const { mask, ...plain } = params;
-  const base = renderUnmasked(img, plain, w, h);
-  const local = renderUnmasked(img, { ...plain,
-    ev: clamp(plain.ev + mask.exposure, -4, 4),
-    saturation: clamp(plain.saturation + mask.saturation / 100, -1, 1)
-  }, w, h);
-  const layer = document.createElement('canvas'); layer.width = w; layer.height = h;
-  const lc = layer.getContext('2d'); lc.drawImage(local, 0, 0);
-  lc.globalCompositeOperation = 'destination-in';
-  lc.drawImage(maskCanvas(mask, params.maskOrientation, params.maskCrop), 0, 0, w, h);
-  const out = document.createElement('canvas'); out.width = w; out.height = h;
-  const ctx = out.getContext('2d'); ctx.drawImage(base, 0, 0); ctx.drawImage(layer, 0, 0);
-  base.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
-  local.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
-  return out;
+  const { mask, extraMasks=[], ...plain } = params;
+  const out = renderUnmasked(img, plain, w, h);
+  // WebGL canvases cannot be reused for 2D composition.
+  const result=document.createElement('canvas');result.width=w;result.height=h;
+  const rc=result.getContext('2d');rc.drawImage(out,0,0);
+  out.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
+  for(const m of [mask,...extraMasks].filter(Boolean)) {
+    const local=renderUnmasked(img,{...plain,
+      ev:clamp(plain.ev+m.exposure,-4,4),
+      saturation:clamp(plain.saturation+m.saturation/100,-1,1),
+      contrast:clamp(plain.contrast+(m.contrast||0)/100,-1,1),
+      highlights:clamp(plain.highlights+(m.highlights||0)/100,-1,1),
+      shadows:clamp(plain.shadows+(m.shadows||0)/100,-1,1)},w,h);
+    const layer=document.createElement('canvas');layer.width=w;layer.height=h;
+    const lc=layer.getContext('2d');lc.drawImage(local,0,0);
+    lc.globalCompositeOperation='destination-in';
+    lc.drawImage(maskCanvas(m,params.maskOrientation,params.maskCrop),0,0,w,h);
+    rc.drawImage(layer,0,0);
+    local.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
+  }
+  return result;
 }
 
 function renderUnmasked(img, params, w, h, bypass = false) {
@@ -2653,25 +2664,36 @@ function uniqueJobName(name, used) {
   return candidate;
 }
 
-async function jpegFor(p, recipe = null) {
-  const src = p.originalUrl && !p.raw ? p.originalUrl : p.large;
-  const img = await loadImage(src);
-  const edit = ensureEdit(p.id);
-  const base = cropSource(orientedSource(img, orientationOf(edit)), normCrop(edit.crop));
-  let w = base.width;
-  let h = base.height;
-  const maxDim = Math.max(w, h);
-  if (maxDim > 12000) {
-    const s = 12000 / maxDim;
-    w = Math.max(1, Math.round(w * s));
-    h = Math.max(1, Math.round(h * s));
+async function exportSource(p) {
+  if(p.raw && p.previewFrom==='libraw') {
+    let file=p.rawBlob;
+    if(!file) {
+      const rec=await getLocal(p.id);
+      file=rec?.original;
+      if(!file && rec?.meta?.handle) file=await rec.meta.handle.getFile();
+    }
+    if(!file) throw new Error('Original RAW is unavailable');
+    const decoded=await decodeRaw(file,12000);
+    return {image:decoded.source,release:decoded.release};
   }
-  if (recipe) [w,h] = exportDimensions(w,h,recipe.maxSize);
-  const canvas = renderToCompat(base, toGL(edit, p), w, h);
-  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', (recipe?.quality ?? 92) / 100));
-  canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
-  if (!blob) throw new Error('JPEG encoding failed');
-  return blob;
+  const image=await loadImage(p.originalUrl && !p.raw ? p.originalUrl : p.large);
+  return {image,release:()=>{}};
+}
+async function jpegFor(p, recipe = null) {
+  const source=await exportSource(p);
+  try {
+    const edit=ensureEdit(p.id);
+    const base=cropSource(orientedSource(source.image,orientationOf(edit)),normCrop(edit.crop));
+    let w=base.width,h=base.height;
+    const maxDim=Math.max(w,h);
+    if(maxDim>12000) {const s=12000/maxDim;w=Math.max(1,Math.round(w*s));h=Math.max(1,Math.round(h*s));}
+    if(recipe) [w,h]=exportDimensions(w,h,recipe.maxSize);
+    const canvas=renderToCompat(base,toGL(edit,p),w,h);
+    const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',(recipe?.quality??92)/100));
+    canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
+    if(!blob) throw new Error('JPEG encoding failed');
+    return blob;
+  } finally {source.release();}
 }
 
 async function writeFile(dir, name, blob) {
@@ -7303,9 +7325,22 @@ function buildPanel() {
     return hosts[key];
   };
   const lightBody = panelFor('light');
+  const developRaw=document.createElement('button');
+  developRaw.id='develop-original-raw';developRaw.type='button';developRaw.className='tbtn';
+  developRaw.textContent='Develop original RAW';developRaw.hidden=true;
+  developRaw.onclick=async()=>{
+    const id=state.current;if(!id)return;
+    developRaw.disabled=true;
+    try { await retryPreview(id); }
+    finally {developRaw.disabled=false;developRaw.hidden=photoById(id)?.previewFrom==='libraw';}
+  };
+  lightBody.prepend(developRaw);
   const maskButton = document.createElement('button');
   maskButton.type = 'button'; maskButton.className = 'tbtn'; maskButton.textContent = 'Subject mask…';
-  maskButton.onclick = openSubjectMask; lightBody.prepend(maskButton);
+  maskButton.onclick = ()=>openSubjectMask(0); lightBody.prepend(maskButton);
+  const manageMasks=document.createElement('button');
+  manageMasks.type='button';manageMasks.className='tbtn';manageMasks.textContent='Manage masks…';
+  manageMasks.onclick=openMaskManager;lightBody.prepend(manageMasks);
   const auto = document.createElement('button');
   auto.type = 'button'; auto.className = 'tbtn auto-light'; auto.textContent = 'Auto Light';
   auto.title = 'Suggest a conservative tonal starting point';
@@ -7497,6 +7532,8 @@ function setTabs(view) {
 async function enterEdit(id) {
   const p = photoById(id);
   if (!p) return;
+  const rawButton=$('#develop-original-raw');
+  if(rawButton) rawButton.hidden=!(p.raw && p.previewFrom!=='libraw');
   state.preview = null;
   state.view = 'edit';
   if (isSmartOpen()) closeSmart();
@@ -7724,23 +7761,9 @@ async function exportPhoto() {
   els.export.disabled = true;
   els.export.textContent = t('editor.exporting');
   try {
-    const img = await loadImage(p.originalUrl && !p.raw ? p.originalUrl : p.large);
-    const edit = ensureEdit(p.id);
-    const base = cropSource(orientedSource(img, orientationOf(edit)), normCrop(edit.crop));
-    let w = base.width;
-    let h = base.height;
-    const maxDim = Math.max(w, h);
-    if (maxDim > 12000) {
-      const s = 12000 / maxDim;
-      w = Math.max(1, Math.round(w * s));
-      h = Math.max(1, Math.round(h * s));
-    }
-    const canvas = renderToCompat(base, toGL(edit, p), w, h);
-    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
-    canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
-    if (!blob) throw new Error('Encoding failed');
-    downloadBlob(blob, `${baseFileName(p)}_joy.jpg`);
-    toast(t('toast.exportedDims', { w, h }));
+    const blob=await jpegFor(p);
+    downloadBlob(blob,`${baseFileName(p)}_joy.jpg`);
+    toast('Photo exported.');
   } catch (err) {
     console.error(err);
     toast(t('toast.exportFailed'));
@@ -12030,7 +12053,24 @@ function updateMaskPreview(src, edit) {
   } catch (err) { overlay.hidden = true; console.warn('Mask preview unavailable',err); }
 }
 
-function openSubjectMask() {
+function openMaskManager() {
+  if(!state.current || !currentImage) return;
+  const id=state.current,edit=ensureEdit(id),masks=[edit.mask,...edit.extraMasks].filter(Boolean);
+  openModal(`<h3>Local masks</h3><p class="mnote">Each mask has its own adjustments. Later masks take priority where selections overlap.</p>
+    ${masks.map((m,i)=>`<div class="mrow"><span>${i+1}. ${esc(m.kind||'region')}</span>
+      <button class="tbtn" data-mask-edit="${i}">Edit</button><button class="tbtn" data-mask-del="${i}">Remove</button></div>`).join('')}
+    <div class="del-actions"><button class="tbtn" id="mask-manager-close">Close</button>
+    <button class="tbtn primary" id="mask-manager-add" ${masks.length>=5?'disabled':''}>Add mask</button></div>`);
+  $('#mask-manager-close').onclick=closeModal;
+  $('#mask-manager-add').onclick=()=>openSubjectMask(-1);
+  for(const b of document.querySelectorAll('[data-mask-edit]')) b.onclick=()=>openSubjectMask(+b.dataset.maskEdit);
+  for(const b of document.querySelectorAll('[data-mask-del]')) b.onclick=()=>{
+    const before=cloneEdit(edit);masks.splice(+b.dataset.maskDel,1);
+    edit.mask=masks[0]||null;edit.extraMasks=masks.slice(1);
+    commitHistory(id,'hist.localMask',before);saveStore();scheduleRender();openMaskManager();
+  };
+}
+function openSubjectMask(index=0) {
   if (!state.current || !currentImage) return;
   const id = state.current, edit = ensureEdit(id), source = editOrientedSource(edit);
   if (!source) { toast('No preview available for selection.'); return; }
@@ -12042,37 +12082,113 @@ function openSubjectMask() {
   try { pixels = sc.getImageData(0,0,size,size).data; }
   catch { toast('This preview cannot be analyzed.'); return; }
   const seed = suggestSeed(pixels,size,size);
-  let draft = edit.mask && edit.mask.orientation === orientationOf(edit) ? {...edit.mask}
+  const masks=[edit.mask,...edit.extraMasks].filter(Boolean), existing=index>=0?masks[index]:null;
+  let draft = existing && existing.orientation === orientationOf(edit) ? {...existing}
     : {...seed,tolerance:55,exposure:.35,saturation:0,invert:false,orientation:orientationOf(edit)};
   openModal(`<h3>Subject mask</h3>
-    <p class="mnote">Click the subject or background to select a connected colour region. Adjust the tolerance to refine it. The green overlay shows the selected area.</p>
+    <p class="mnote">Select people or a body area automatically. Click a person to isolate their connected selection. The green overlay shows the mask.</p>
+    <div class="mask-options" id="mask-semantic">
+      ${[['people','People'],['face','Face'],['skin','Skin'],['hair','Hair'],['clothes','Clothes'],['background','Background']].map(([k,n])=>`<button class="tbtn" data-person="${k}">${n}</button>`).join('')}
+    </div><p class="mnote" id="mask-status" role="status">Choose an automatic selection or use the colour picker.</p>
     <canvas id="mask-picker" class="mask-picker"></canvas>
-    <button class="tbtn" id="mask-find">Suggest region</button>
+    <div class="mask-options">
+      <button class="tbtn" id="mask-find">Suggest colour region</button>
+      <button class="tbtn" id="mask-add">Brush add</button><button class="tbtn" id="mask-erase">Brush erase</button>
+      <button class="tbtn" id="mask-undo" disabled>Undo brush</button>
+    </div>
+    <label class="mask-field">Brush size <input id="mask-size" type="range" min="2" max="20" value="7"></label>
     <label class="mask-field">Colour tolerance <input id="mask-tol" type="range" min="10" max="150" value="${draft.tolerance}"></label>
     <label class="mask-field">Local exposure <input id="mask-ev" type="range" min="-2" max="2" step=".05" value="${draft.exposure}"></label>
     <label class="mask-field">Local saturation <input id="mask-sat" type="range" min="-100" max="100" value="${draft.saturation}"></label>
+    ${[['shadows','Local shadows'],['highlights','Local highlights'],['contrast','Local contrast']].map(([k,n])=>`<label class="mask-field">${n} <input id="mask-${k}" type="range" min="-100" max="100" value="${draft[k]||0}"></label>`).join('')}
     <label class="mask-field"><input id="mask-invert" type="checkbox" ${draft.invert?'checked':''}> Select outside region</label>
     <div class="del-actions"><button class="tbtn" id="mask-cancel">Cancel</button>
-    ${edit.mask?'<button class="tbtn" id="mask-remove">Remove mask</button>':''}
+    ${existing?'<button class="tbtn" id="mask-remove">Remove mask</button>':''}
     <button class="tbtn primary" id="mask-apply">Apply mask</button></div>`);
   const cv = $('#mask-picker'), ctx = cv.getContext('2d');
   const k = Math.min(1, 440 / Math.max(source.width,source.height));
   cv.width = Math.max(1,Math.round(source.width*k)); cv.height = Math.max(1,Math.round(source.height*k));
+  let segmentation=null, segPromise=null, request=0, brush='', painting=false, previous=null;
+  const brushHistory=[];
+  const setBrush=mode=>{
+    brush=brush===mode?'':mode;
+    $('#mask-add').classList.toggle('primary',brush==='add');
+    $('#mask-erase').classList.toggle('primary',brush==='erase');
+    cv.style.touchAction=brush?'none':'auto';
+  };
+  draft.kind ||= 'region';
   const refresh = () => {
-    draft.data = encodeMask(selectRegion(pixels,size,size,draft.x,draft.y,draft.tolerance));
+    if(draft.kind==='region' || !draft.data)
+      draft.data = encodeMask(selectRegion(pixels,size,size,draft.x,draft.y,draft.tolerance));
     ctx.drawImage(source,0,0,cv.width,cv.height);
     const layer = maskCanvas({...draft,invert:!!draft.invert},draft.orientation);
     const lc = layer.getContext('2d'); lc.globalCompositeOperation='source-in';
-    lc.fillStyle='rgba(70,220,150,.46)'; lc.fillRect(0,0,size,size);
+    lc.fillStyle='rgba(70,220,150,.46)'; lc.fillRect(0,0,layer.width,layer.height);
     ctx.drawImage(layer,0,0,cv.width,cv.height);
   };
+  const pointAt=e=>{
+    const r=cv.getBoundingClientRect();
+    return {x:clamp((e.clientX-r.left)/r.width,0,1),y:clamp((e.clientY-r.top)/r.height,0,1)};
+  };
+  const dab=pt=>{
+    const radius=+$('#mask-size').value/100, aspect=cv.width/cv.height;
+    if(previous) {
+      const dist=Math.hypot((pt.x-previous.x)*Math.min(1,aspect),(pt.y-previous.y)*Math.min(1,1/aspect));
+      const steps=Math.max(1,Math.ceil(dist/(radius*.35)));
+      for(let i=1;i<=steps;i++) draft.data=paintMask(draft.data,previous.x+(pt.x-previous.x)*i/steps,previous.y+(pt.y-previous.y)*i/steps,radius,aspect,brush==='erase');
+    } else draft.data=paintMask(draft.data,pt.x,pt.y,radius,aspect,brush==='erase');
+    previous=pt;draft.kind='paint';refresh();
+  };
+  cv.onpointerdown=e=>{
+    if(!brush)return;
+    request++;
+    e.preventDefault();cv.setPointerCapture(e.pointerId);painting=true;previous=null;
+    brushHistory.push({data:draft.data,kind:draft.kind});if(brushHistory.length>20)brushHistory.shift();
+    $('#mask-undo').disabled=false;dab(pointAt(e));
+  };
+  cv.onpointermove=e=>{if(painting)dab(pointAt(e));};
+  cv.onpointerup=cv.onpointercancel=()=>{painting=false;previous=null;};
+  $('#mask-add').onclick=()=>setBrush('add');
+  $('#mask-erase').onclick=()=>setBrush('erase');
+  $('#mask-undo').onclick=()=>{
+    const old=brushHistory.pop();if(old){Object.assign(draft,old);refresh();}
+    $('#mask-undo').disabled=!brushHistory.length;
+  };
   cv.onclick = e => {
+    if(brush)return;
     const r = cv.getBoundingClientRect();
     draft.x = clamp((e.clientX-r.left)/r.width,0,1);
-    draft.y = clamp((e.clientY-r.top)/r.height,0,1); refresh();
+    draft.y = clamp((e.clientY-r.top)/r.height,0,1);
+    request++;
+    if(draft.kind==='people' && segmentation) {
+      draft.data=encodeMask(personSelection(segmentation,'people',{x:draft.x,y:draft.y}));
+    } else { draft.kind='region'; }
+    refresh();
   };
-  $('#mask-find').onclick = () => { Object.assign(draft,seed); refresh(); };
-  $('#mask-tol').oninput = e => { draft.tolerance = +e.target.value; refresh(); };
+  const status=$('#mask-status');
+  const choose=async kind=>{
+    const ticket=++request;
+    status.textContent='Analyzing people on this device…';
+    try {
+      segPromise ||= new Promise(r=>setTimeout(r,30)).then(()=>segmentPerson(source));
+      segmentation=await segPromise;
+      if(ticket!==request || !status.isConnected) return;
+      draft.kind=kind;
+      draft.data=encodeMask(personSelection(segmentation,kind));
+      const count=segmentation.labels.reduce((n,label)=>n+(
+        ({people:label>0,face:label===3,skin:label===2||label===3,hair:label===1,clothes:label===4,background:label===0})[kind]?1:0),0);
+      status.textContent=count ? 'Automatic selection ready. Click a person to isolate them.' : 'No matching area detected. Try the brush or colour picker.';
+      for(const b of document.querySelectorAll('[data-person]')) b.classList.toggle('primary',b.dataset.person===kind);
+      refresh();
+    } catch(err) {
+      segPromise=null;console.error('People segmentation failed',err);
+      if(ticket===request && status.isConnected) status.textContent='Automatic selection could not load. Use the colour picker below.';
+    }
+  };
+  for(const b of document.querySelectorAll('[data-person]')) b.onclick=()=>choose(b.dataset.person);
+  $('#mask-find').onclick = () => { request++; draft.kind='region'; Object.assign(draft,seed); status.textContent='Colour region selected.'; refresh(); };
+  $('#mask-tol').oninput = e => { request++; draft.tolerance = +e.target.value; draft.kind='region'; refresh(); };
+  for(const k of ['shadows','highlights','contrast']) $('#mask-'+k).oninput=e=>{draft[k]=+e.target.value;};
   $('#mask-ev').oninput = e => { draft.exposure = +e.target.value; };
   $('#mask-sat').oninput = e => { draft.saturation = +e.target.value; };
   $('#mask-invert').onchange = e => { draft.invert = e.target.checked; refresh(); };
@@ -12080,12 +12196,18 @@ function openSubjectMask() {
   const apply = mask => {
     flushHistory();
     const ed = ensureEdit(id), before = cloneEdit(ed);
-    ed.mask = mask; commitHistory(id,'hist.localMask',before); saveStore();
+    const list=[ed.mask,...ed.extraMasks].filter(Boolean);
+    if(index<0) {if(mask && list.length<5) list.push(mask);}
+    else if(mask) list[index]=mask;
+    else list.splice(index,1);
+    ed.mask=list[0]||null;ed.extraMasks=list.slice(1);
+    commitHistory(id,'hist.localMask',before); saveStore();
     closeModal(); scheduleRender(); toast(mask?'Subject mask applied.':'Subject mask removed.');
   };
   $('#mask-apply').onclick = () => apply(validMask(draft));
   if ($('#mask-remove')) $('#mask-remove').onclick = () => apply(null);
   refresh();
+  if(!existing) choose('people');
 }
 
 const EXPORT_RECIPE_KEY = 'joy.export.recipes.v1';

@@ -62,3 +62,12 @@ WebGL parity requires a browser with working WebGL2. The CPU fallback is availab
 - Catalog → More → Find similar photos groups approximate perceptual matches for manual review. It never deletes photos automatically.
 
 Run `node tests/local-mask-and-recipes.mjs` for unit checks. `tests/mask-recipe-browser.mjs` checks masking, suggested looks, export and similarity review against a running local server and Chrome debugging endpoint.
+
+## v62 people masks and RAW development
+
+- Develop → Light → Subject mask automatically selects people on this device. Choose face, skin, hair, clothes or background, click a person to isolate a connected selection, or refine with the add and erase brushes. Manage masks supports up to five local adjustments per photo.
+- New camera RAW imports try the bundled LibRaw decoder in a worker. Camera white balance and a fixed automatic brightness baseline are used. The developed preview uses a softer luminance-based tonal response. Export decodes the original again at up to 12,000 pixels on the longest edge.
+- Existing RAW entries can use Develop original RAW in the Light panel. Unsupported formats fall back to the embedded camera preview when available. RAW development is limited to supported cameras and the browser's available memory.
+- The current editing canvas uses 8-bit sRGB previews. RAW decoding uses 16-bit output before conversion, but the editor is not a full Lightroom-style non-destructive high-bit-depth RAW pipeline. Original files remain unchanged.
+
+The people model and decoder run locally. The model is loaded on first use. See vendor/THIRD_PARTY.md for component licenses. Browser checks in tests/people-raw-flow.mjs and tests/semantic-raw-browser.mjs require a local test-camera.cr2 fixture served at the app root.

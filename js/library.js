@@ -1,3 +1,4 @@
+import {decodeRaw} from './raw-decode.js';
 const DB_NAME = 'joy.library.v1';
 const DB_VERSION = 3;
 const STORE = 'photos';
@@ -322,7 +323,7 @@ async function embeddedPreview(file) {
   return null;
 }
 
-async function derived(decoded, max) {
+async function derived(decoded, max, quality=0.9) {
   const sw = decoded.width || 1;
   const sh = decoded.height || 1;
   const scale = Math.min(1, max / Math.max(sw, sh));
@@ -335,7 +336,7 @@ async function derived(decoded, max) {
   if (!ctx) return null;
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(decoded.source, 0, 0, w, h);
-  let blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+  let blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
   if (!blob) {
     // iOS can return null from toBlob under memory pressure; dataURL still encodes.
     try { blob = await (await fetch(canvas.toDataURL('image/jpeg', 0.85))).blob(); } catch { blob = null; }
@@ -488,19 +489,23 @@ export async function importFile(file, opts = {}) {
   if (file.size > MAX_BYTES) throw importError('too-big');
   const raw = RAW_EXT.has(extOf(file.name));
 
-  let decoded = null;
+  let decoded = null, rawBackend = false;
   try {
     let previewBlob = null;
     if (raw) {
-      const found = await embeddedPreview(file);
-      if (!found) throw importError('no-preview');
-      decoded = found.decoded;
-      previewBlob = found.blob;
+      try { decoded=await decodeRaw(file); rawBackend=true; }
+      catch(err) {
+        console.warn('RAW development unavailable, trying camera preview',err);
+        const found = await embeddedPreview(file);
+        if (!found) throw importError('no-preview');
+        decoded = found.decoded;
+        previewBlob = found.blob;
+      }
     } else {
       decoded = await decodeImage(file, isHeic(file) ? 'heic' : 'decode');
     }
 
-    const preview = previewBlob || await derived(decoded, 1600);
+    const preview = previewBlob || await derived(decoded, rawBackend?2560:1600, rawBackend?0.96:0.9);
     const thumb = await derived(decoded, 480) || preview;
     if (!preview) throw importError('encode');
 
@@ -508,10 +513,10 @@ export async function importFile(file, opts = {}) {
     const id = opts.id || `imp_${Date.now().toString(36)}_${seq.toString(36)}`;
     const exif = await readExifMeta(file);
     const meta = metaFor(file, id, opts, {
-      width: decoded.width,
-      height: decoded.height,
+      width: decoded.sourceWidth || decoded.width,
+      height: decoded.sourceHeight || decoded.height,
       raw,
-      previewFrom: raw ? 'embedded' : 'file',
+      previewFrom: raw ? (rawBackend?'libraw':'embedded') : 'file',
       camera: exif.camera || '',
       lens: exif.lens || '',
       takenExif: exif.takenExif || 0,

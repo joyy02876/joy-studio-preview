@@ -31,23 +31,47 @@ export function selectRegion(rgba, width, height, sx, sy, tolerance = 55) {
   }
   return soft;
 }
-export function encodeMask(bytes) {
-  let s=''; for(const b of bytes) s+=String.fromCharCode(b);
+function base64(bytes) {
+  let s='';for(const b of bytes)s+=String.fromCharCode(b);
   return btoa(s);
 }
-export function decodeMask(data) {
-  const s=atob(data); return Uint8Array.from(s,c=>c.charCodeAt(0));
+export function encodeMask(bytes) {
+  if(bytes.length===192*192) {
+    const runs=[];
+    for(let i=0;i<bytes.length;) {
+      let count=1;while(count<255 && i+count<bytes.length && bytes[i+count]===bytes[i])count++;
+      runs.push(count,bytes[i]);i+=count;
+    }
+    if(runs.length+3<bytes.length) return 'r1:'+base64(runs);
+  }
+  return base64(bytes);
 }
+export function decodeMask(data) {
+  if(data.startsWith('r1:')) {
+    const s=atob(data.slice(3));if(s.length%2)throw new Error('Invalid mask');
+    const out=new Uint8Array(192*192);let n=0;
+    for(let i=0;i<s.length;i+=2) {
+      const count=s.charCodeAt(i);if(!count || n+count>out.length)throw new Error('Invalid mask');
+      out.fill(s.charCodeAt(i+1),n,n+count);n+=count;
+    }
+    if(n!==out.length)throw new Error('Invalid mask');
+    return out;
+  }
+  const s=atob(data);return Uint8Array.from(s,c=>c.charCodeAt(0));
+}
+
 export function validMask(m) {
-  if(!m || typeof m.data!=='string' || m.data.length!==MASK_SIZE*MASK_SIZE*4/3) return null;
-  try { if(decodeMask(m.data).length!==MASK_SIZE*MASK_SIZE) return null; } catch { return null; }
-  return { data:m.data, orientation:((Math.round(Number(m.orientation)||0)%4)+4)%4,
-    exposure:clamp(Number(m.exposure)||0,-2,2), saturation:clamp(Number(m.saturation)||0,-100,100),
+  if(!m || typeof m.data!=='string' || m.data.length>90000) return null;
+  try { if(![96*96,192*192].includes(decodeMask(m.data).length)) return null; } catch { return null; }
+  return { data:m.data, kind:typeof m.kind==='string'?m.kind:'region', orientation:((Math.round(Number(m.orientation)||0)%4)+4)%4,
+    exposure:clamp(Number(m.exposure)||0,-2,2),
+    contrast:clamp(Number(m.contrast)||0,-100,100), highlights:clamp(Number(m.highlights)||0,-100,100),
+    shadows:clamp(Number(m.shadows)||0,-100,100), saturation:clamp(Number(m.saturation)||0,-100,100),
     invert:!!m.invert, x:clamp(Number(m.x)||0,0,1), y:clamp(Number(m.y)||0,0,1),
     tolerance:clamp(Number(m.tolerance)||55,10,150) };
 }
 export function maskCanvas(mask, orientation=0, crop={x:0,y:0,w:1,h:1}) {
-  const size=MASK_SIZE, bytes=decodeMask(mask.data);
+  const bytes=decodeMask(mask.data), size=Math.round(Math.sqrt(bytes.length));
   const raw=document.createElement('canvas'); raw.width=raw.height=size;
   const ctx=raw.getContext('2d'), im=ctx.createImageData(size,size);
   for(let i=0;i<bytes.length;i++) { im.data[i*4]=im.data[i*4+1]=im.data[i*4+2]=255; im.data[i*4+3]=mask.invert?255-bytes[i]:bytes[i]; }
@@ -77,4 +101,17 @@ export function suggestSeed(rgba, width, height) {
     if(score>best) { best=score; point={x:x/(width-1),y:y/(height-1)}; }
   }
   return point;
+}
+
+// Paint a soft brush in image coordinates, accounting for the image aspect ratio.
+export function paintMask(data,x,y,radius,aspect=1,erase=false) {
+  const bytes=decodeMask(data),n=Math.round(Math.sqrt(bytes.length));
+  const sx=aspect>=1?1:aspect,sy=aspect>=1?1/aspect:1;
+  for(let j=0;j<n;j++) for(let i=0;i<n;i++) {
+    const d=Math.hypot((i/(n-1)-x)*sx,(j/(n-1)-y)*sy)/radius;
+    if(d>=1) continue;
+    const t=clamp((1-d)/0.35,0,1),a=t*t*(3-2*t),k=j*n+i;
+    bytes[k]=Math.round(erase?bytes[k]*(1-a):bytes[k]+(255-bytes[k])*a);
+  }
+  return encodeMask(bytes);
 }

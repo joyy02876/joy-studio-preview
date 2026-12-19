@@ -32,7 +32,7 @@ try {
   await ev("document.querySelector('.tbtn:not(.auto-light)').tagName");
   await ev("[...document.querySelectorAll('button')].find(b=>b.textContent==='Subject mask…').click()");
   await poll("!!document.querySelector('#mask-picker')");
-  await ev("document.querySelector('#mask-apply').click()");
+  await ev("document.querySelector('#mask-find').click();document.querySelector('#mask-apply').click()");
   await poll("!!document.querySelector('#local-mask-preview') && !document.querySelector('#local-mask-preview').hidden");
   ok('Mask saved and rendered',await ev("Object.values(JSON.parse(localStorage.getItem('joy.edits.v1')||'{}')).some(e=>e.mask?.data?.length===12288)"));
   await ev("document.querySelector('#pp-suggest').click()");

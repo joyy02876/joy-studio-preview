@@ -4,12 +4,12 @@
    suggestion to the real edit only after an explicit "Apply changes".
    Local by default. An optional remote vision endpoint is used only after
    the user confirms what is sent; the key lives in sessionStorage only. */
-import { t } from './i18n.js?v=61';
-import * as adaptive from './adaptive.js?v=61';
+import { t } from './i18n.js?v=62';
+import * as adaptive from './adaptive.js?v=62';
 import {
   analyzeCoachFrame, buildCoachFeedback, mergeCoachFields, normalizeRemoteResponse,
   COACH_CATEGORIES, COACH_VERSION,
-} from './coach-engine.js?v=61';
+} from './coach-engine.js?v=62';
 
 const PROVIDER_KEY = 'joy.coach.provider.v1';
 const KEY_SESSION = 'joy.coach.key';
@@ -95,7 +95,7 @@ function getWorker() {
   if (coach.workerBroken) return null;
   if (coach.worker) return coach.worker;
   try {
-    const w = new Worker(new URL('./coach-worker.js?v=61', import.meta.url), { type: 'module' });
+    const w = new Worker(new URL('./coach-worker.js?v=62', import.meta.url), { type: 'module' });
     w.onmessage = (e) => {
       const { id, metrics, error } = e.data || {};
       const p = coach.wpending.get(id);
