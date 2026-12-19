@@ -1,27 +1,32 @@
+import { photoHash } from './similar-photos.js';
+import { buildSimilarityGroups } from './smartsort-engine.js?v=61';
+import { suggestPresets } from './preset-suggestions.js';
+import { MASK_SIZE, selectRegion, suggestSeed, encodeMask, validMask, maskCanvas } from './local-mask.js';
+import { BUILTIN_RECIPES, cleanRecipe, exportDimensions } from './export-recipes.js';
 import { suggestLight } from './auto-light.js';
-import { Renderer, Renderer2D, webgl2Available, shaderExcerpt } from './gl.js?v=60';
-import { createSlider } from './sliders.js?v=60';
-import { parsePresetXmp, buildPresetXmp, ratingXmp, HSL_CHANNELS } from './xmp.js?v=60';
-import { t, getLang, setLang, applyI18n } from './i18n.js?v=60';
+import { Renderer, Renderer2D, webgl2Available, shaderExcerpt } from './gl.js?v=61';
+import { createSlider } from './sliders.js?v=61';
+import { parsePresetXmp, buildPresetXmp, ratingXmp, HSL_CHANNELS } from './xmp.js?v=61';
+import { t, getLang, setLang, applyI18n } from './i18n.js?v=61';
 const tN = (key, n, vars = {}) => t(n === 1 ? `${key}One` : key, { n, ...vars });
 import {
   listLocal, getLocal, putLocal, importFile, failedImportRecord, isSupported, canUseFs, listFolders, putFolder, removeFolderLocal,
   getCachedThumb, putCachedThumb, clearPhotos, clearThumbs, listDirectory, walkProject, findSidecar,
   ensurePermission, permissionState, verifyCopy, storageEstimate, removeLocal,
-} from './library.js?v=60';
-import { createWheel } from './wheels.js?v=60';
-import { CloudAccount } from './account.js?v=60';
-import { initSmartSort, openSmart, closeSmart, isSmartOpen, rerenderSmartSort } from './smartsort.js?v=60';
-import * as adaptive from './adaptive.js?v=60';
+} from './library.js?v=61';
+import { createWheel } from './wheels.js?v=61';
+import { CloudAccount } from './account.js?v=61';
+import { initSmartSort, openSmart, closeSmart, isSmartOpen, rerenderSmartSort } from './smartsort.js?v=61';
+import * as adaptive from './adaptive.js?v=61';
 import {
   initPhotoCoach, onPhotoChange, onLeaveEdit, openCoach, closeCoach, toggleCoach, isCoachOpen,
   getCoachCounts, rerenderCoach, guidancePaneHTML, bindGuidancePane,
-} from './coach.js?v=60';
-import { mergeCoachFields } from './coach-engine.js?v=60';
-import { initConsistency, openConsistency, getConsistencySnapshot } from './consistency.js?v=60';
-import { mergeConsistencyFields } from './consistency-engine.js?v=60';
-import { PROFILE_LEGACY, PROFILE_STUDIO, PROFILE_PREF_KEY, normalizeProfile, profileFor } from './colour-profile.js?v=60';
-import * as rawdiag from './rawdiag.js?v=60';
+} from './coach.js?v=61';
+import { mergeCoachFields } from './coach-engine.js?v=61';
+import { initConsistency, openConsistency, getConsistencySnapshot } from './consistency.js?v=61';
+import { mergeConsistencyFields } from './consistency-engine.js?v=61';
+import { PROFILE_LEGACY, PROFILE_STUDIO, PROFILE_PREF_KEY, normalizeProfile, profileFor } from './colour-profile.js?v=61';
+import * as rawdiag from './rawdiag.js?v=61';
 
 const HSL_KEYS = HSL_CHANNELS.map(([key]) => key);
 const GRADES = ['shadows', 'midtones', 'highlights', 'global'];
@@ -215,7 +220,7 @@ function newEdit() {
     flipH: false, flipV: false, orientation: 0, lensCorr: false,
     wbMode: 'shot', profile: PROFILE_LEGACY,
     hsl: hslZero(), grading: gradeZero(), curves: identityCurves(),
-    crop: { x: 0, y: 0, w: 1, h: 1 },
+    crop: { x: 0, y: 0, w: 1, h: 1 }, mask: null,
   };
 }
 
@@ -1025,6 +1030,7 @@ function normalizeEdit(raw = {}) {
     : (e.temp !== 0 || e.tint !== 0 ? 'custom' : 'shot');
   e.curves = normCurves(raw.curves || (Array.isArray(raw.curve) ? { rgb: raw.curve } : null));
   e.crop = normCrop(raw.crop);
+  e.mask = validMask(raw.mask);
   if (raw.hsl) {
     for (const c of HSL_KEYS) {
       const v = raw.hsl[c];
@@ -1082,6 +1088,7 @@ function applyEdit(target, source) {
   target.curves = next.curves;
   target.hsl = next.hsl;
   target.grading = next.grading;
+  target.mask = next.mask;
   if (source && source.crop) target.crop = next.crop;
   return target;
 }
@@ -1131,6 +1138,7 @@ function toGL(edit, photo = null) {
   const p = photo || (state.current ? photoById(state.current) : null);
   const lens = e.lensCorr ? lensCorrectionFor(p) : null;
   return {
+    mask: e.mask, maskCrop: e.crop, maskOrientation: e.orientation,
     ev: e.exposure,
     contrast: e.contrast / 100,
     highlights: e.highlights / 100,
@@ -1237,6 +1245,9 @@ function downloadBlob(blob, name) {
 }
 
 function setBypass(on) {
+  const maskOverlay = $('#local-mask-preview');
+  if (maskOverlay) maskOverlay.hidden = !!on;
+  if (!on && currentImage && state.current) scheduleRender();
   if (!renderer) return;
   renderer.setBypass(on);
   renderer.render();
@@ -1345,6 +1356,25 @@ function use2DForExport() {
 }
 
 function renderToCompat(img, params, w, h, bypass = false) {
+  if (!params.mask || bypass) return renderUnmasked(img, params, w, h, bypass);
+  const { mask, ...plain } = params;
+  const base = renderUnmasked(img, plain, w, h);
+  const local = renderUnmasked(img, { ...plain,
+    ev: clamp(plain.ev + mask.exposure, -4, 4),
+    saturation: clamp(plain.saturation + mask.saturation / 100, -1, 1)
+  }, w, h);
+  const layer = document.createElement('canvas'); layer.width = w; layer.height = h;
+  const lc = layer.getContext('2d'); lc.drawImage(local, 0, 0);
+  lc.globalCompositeOperation = 'destination-in';
+  lc.drawImage(maskCanvas(mask, params.maskOrientation, params.maskCrop), 0, 0, w, h);
+  const out = document.createElement('canvas'); out.width = w; out.height = h;
+  const ctx = out.getContext('2d'); ctx.drawImage(base, 0, 0); ctx.drawImage(layer, 0, 0);
+  base.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
+  local.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
+  return out;
+}
+
+function renderUnmasked(img, params, w, h, bypass = false) {
   if (!use2DForExport()) {
     try {
       return Renderer.renderTo(img, params, w, h, bypass);
@@ -1510,6 +1540,7 @@ function draw() {
   renderer.setParams(toGL(edit, state.current ? photoById(state.current) : null));
   renderer.setBypass(holdingOriginal);
   renderer.render();
+  updateMaskPreview(src, edit);
   syncDevTools();
   if (holdingOriginal) return;
   refreshCompare();
@@ -1987,7 +2018,7 @@ function updateCullBulk() {
   for (const id of cull.bulk) if (!scope.has(id)) cull.bulk.delete(id);
   const n = cull.bulk.size;
   $('#cull-selected').textContent = n ? `${n} selected` : '';
-  for (const id of ['cull-none','cull-delete-selected','cull-paste']) $('#' + id).hidden = !n;
+  for (const id of ['cull-none','cull-delete-selected','cull-paste','cull-export-recipe']) $('#' + id).hidden = !n;
   $('#cull-all').disabled = !scope.size;
   $('#cull-delete-all').disabled = !scope.size;
   $('#cull-paste').disabled = !settingsClip;
@@ -2622,7 +2653,7 @@ function uniqueJobName(name, used) {
   return candidate;
 }
 
-async function jpegFor(p) {
+async function jpegFor(p, recipe = null) {
   const src = p.originalUrl && !p.raw ? p.originalUrl : p.large;
   const img = await loadImage(src);
   const edit = ensureEdit(p.id);
@@ -2635,8 +2666,9 @@ async function jpegFor(p) {
     w = Math.max(1, Math.round(w * s));
     h = Math.max(1, Math.round(h * s));
   }
+  if (recipe) [w,h] = exportDimensions(w,h,recipe.maxSize);
   const canvas = renderToCompat(base, toGL(edit, p), w, h);
-  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', (recipe?.quality ?? 92) / 100));
   canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
   if (!blob) throw new Error('JPEG encoding failed');
   return blob;
@@ -2649,10 +2681,19 @@ async function writeFile(dir, name, blob) {
   await w.close();
 }
 
-function openSave() {
+function openSave(targetIds = null) {
   if (!photos.length) return;
+  const recipes = [...BUILTIN_RECIPES, ...readExportRecipes()];
+  let recipe = recipes[0];
   const canFs = typeof window.showDirectoryPicker === 'function';
   openModal(`<h3>${t('save.title')}</h3>
+    <div class="mrow"><label for="s-recipe">Export recipe</label><select id="s-recipe">
+      ${recipes.map(r=>`<option value="${esc(r.id)}">${esc(r.name)}</option>`).join('')}
+      <option value="custom">Custom settings</option></select></div>
+    <div class="mrow"><label for="s-quality">JPEG quality</label><input id="s-quality" type="number" min="10" max="100" value="92"></div>
+    <div class="mrow"><label for="s-size">Longest edge (0 = full)</label><input id="s-size" type="number" min="0" max="12000" value="0"></div>
+    <div class="mrow"><label for="s-suffix">Filename suffix</label><input id="s-suffix" maxlength="24" value="_joy"></div>
+    <div class="mrow"><input id="s-recipe-name" maxlength="48" placeholder="Recipe name"><button class="tbtn" id="s-recipe-save">Save recipe</button></div>
     <div class="mrow"><label>${t('save.format')}</label><select id="s-format">
       <option value="jpeg">${t('save.fmt.jpeg')}</option>
       <option value="raw">${t('save.fmt.raw')}</option>
@@ -2673,7 +2714,32 @@ function openSave() {
     <div class="mrow right"><button class="tbtn" id="s-close">${t('save.close')}</button></div>`);
   const msg = $('#s-msg');
   const fmtSel = $('#s-format');
-  const pickList = () => picksFor();
+  const pickList = () => targetIds ? targetIds.map(photoById).filter(Boolean) : picksFor();
+  const readFields = () => cleanRecipe({ id:'custom', name:$('#s-recipe-name').value || 'Custom',
+    format:fmtSel.value, quality:$('#s-quality').value, maxSize:$('#s-size').value, suffix:$('#s-suffix').value });
+  const setFields = r => {
+    fmtSel.value = r.format; $('#s-quality').value = r.quality; $('#s-size').value = r.maxSize;
+    $('#s-suffix').value = r.suffix; $('#s-fmt-note').hidden = r.format === 'jpeg';
+  };
+  $('#s-recipe').onchange = () => {
+    recipe = recipes.find(r=>r.id === $('#s-recipe').value) || readFields();
+    setFields(recipe);
+  };
+  for (const el of [fmtSel, $('#s-quality'), $('#s-size'), $('#s-suffix')]) {
+    el.addEventListener('input', () => { $('#s-recipe').value = 'custom'; });
+    el.addEventListener('change', () => { $('#s-recipe').value = 'custom'; });
+  }
+  $('#s-recipe-save').onclick = () => {
+    const name = $('#s-recipe-name').value.trim();
+    if (!name) { msg.textContent = 'Enter a recipe name first.'; return; }
+    const r = {...readFields(), id:'user-' + Date.now(), name};
+    const saved = readExportRecipes();
+    if (!saveExportRecipes([...saved,r])) { msg.textContent = 'Could not save recipe on this device.'; return; }
+    recipes.push(r);
+    const option = document.createElement('option'); option.value=r.id; option.textContent=r.name;
+    $('#s-recipe').insertBefore(option, $('#s-recipe option[value="custom"]')); $('#s-recipe').value=r.id;
+    msg.textContent = 'Recipe saved.';
+  };
 
   $('#s-close').onclick = closeModal;
   fmtSel.addEventListener('change', () => {
@@ -2707,13 +2773,14 @@ function openSave() {
   $('#s-go').onclick = async () => {
     const list = pickList();
     if (!list.length) { msg.textContent = t('save.none'); return; }
-    const format = fmtSel.value;
+    const exportRecipe = readFields();
+    const format = exportRecipe.format;
     const jobs = [];
     const used = new Set();
     let skipped = 0;
     for (const p of list) {
       if (format !== 'raw') {
-        jobs.push({ name: uniqueJobName(`${baseFileName(p)}_joy.jpg`, used), make: () => jpegFor(p) });
+        jobs.push({ name: uniqueJobName(`${baseFileName(p)}${exportRecipe.suffix}.jpg`, used), make: () => jpegFor(p, exportRecipe) });
       }
       if (format !== 'jpeg') {
         if (p.raw && (p.rawBlob || p.handle)) {
@@ -2736,20 +2803,24 @@ function openSave() {
         folder = useNew ? safeFolderName($('#s-name')?.value) : (parent.name || '');
         dir = useNew ? await parent.getDirectoryHandle(folder, { create: true }) : parent;
       }
-      let done = 0;
-      for (const job of jobs) {
-        const blob = await job.make();
-        if (dir) await writeFile(dir, job.name, blob);
-        else {
-          downloadBlob(blob, job.name);
-          await new Promise((r) => setTimeout(r, 140));
-        }
-        done += 1;
-        msg.textContent = `${done} / ${jobs.length}`;
+      let done = 0; const failures = []; const existing = new Set();
+      if (dir && typeof dir.values === 'function') {
+        for await (const entry of dir.values()) existing.add(entry.name.toLowerCase());
       }
-      msg.textContent = dir
-        ? t('save.done', { n: done, folder })
-        : t('save.doneDl', { n: done });
+      for (let i=0; i<jobs.length; i++) {
+        const job=jobs[i];
+        try {
+          const name=uniqueJobName(job.name,existing);
+          const blob = await job.make();
+          if (!blob) throw new Error('Encoding failed');
+          if (dir) await writeFile(dir, name, blob);
+          else { downloadBlob(blob, name); await new Promise(r=>setTimeout(r,140)); }
+          done++;
+        } catch { failures.push(job.name); }
+        msg.textContent = `${i+1} / ${jobs.length}`;
+      }
+      msg.textContent = dir ? t('save.done', { n: done, folder }) : t('save.doneDl', { n: done });
+      if (failures.length) msg.textContent += ` Failed ${failures.length}: ${failures.join(', ')}`;
       if (skipped) msg.textContent += ` ${t('save.skipRaw', { n: skipped })}`;
       toast(t('toast.exported', { n: done }));
     } catch (err) {
@@ -7094,6 +7165,7 @@ function buildPanel() {
       <button class="mini pp-new" id="pp-create" title="${t('pp.create')}" aria-label="${t('pp.create')}">+</button>
     </div>
     <div class="pp-body" id="pp-body">
+      <button class="tbtn" id="pp-suggest" type="button">Suggest looks</button>
       <div class="pp-tools">
         <input class="pp-search" id="pp-search" type="search" placeholder="${t('pp.searchPh')}" autocomplete="off" spellcheck="false">
         <div class="pp-selrow">
@@ -7117,6 +7189,7 @@ function buildPanel() {
       <div class="preset-note" id="pp-note">${t('pp.note')}</div>
     </div>`;
   els.panelScroll.append(filters);
+  $('#pp-suggest').onclick = openPresetSuggestions;
   els.ppToggle = $('#pp-toggle');
   els.ppBody = $('#pp-body');
   els.ppCount = $('#pp-count');
@@ -7230,6 +7303,9 @@ function buildPanel() {
     return hosts[key];
   };
   const lightBody = panelFor('light');
+  const maskButton = document.createElement('button');
+  maskButton.type = 'button'; maskButton.className = 'tbtn'; maskButton.textContent = 'Subject mask…';
+  maskButton.onclick = openSubjectMask; lightBody.prepend(maskButton);
   const auto = document.createElement('button');
   auto.type = 'button'; auto.className = 'tbtn auto-light'; auto.textContent = 'Auto Light';
   auto.title = 'Suggest a conservative tonal starting point';
@@ -9110,6 +9186,8 @@ function bindEvents() {
   $('#cull-none').onclick = () => { cull.bulk.clear(); renderGrid(); };
   $('#cull-delete-selected').onclick = () => confirmBulkDelete([...cull.bulk], 'selected photographs');
   $('#cull-delete-all').onclick = () => confirmBulkDelete(currentList().map(p => p.id), 'photographs in the current Cull view');
+  $('#cull-export-recipe').onclick = () => openSave([...cull.bulk]);
+  $('#lib-find-similar').onclick = () => { closeBarMenus(); findSimilarPhotos(); };
   $('#cull-paste').onclick = () => pasteToIds([...cull.bulk]);
   for (const b of document.querySelectorAll('.brand-tour')) b.onclick = () => openWelcomeTour();
   $('#btn-copy-quick').onclick = () => { toggleDevMenu(false); copyQuick(); };
@@ -9127,6 +9205,8 @@ function bindEvents() {
   els.libSelMove.addEventListener('click', () => moveSelected([...lib.sel]));
   els.libSelExport.addEventListener('click', () => exportSelected([...lib.sel]));
   els.libSelRemove.addEventListener('click', () => removeSelected([...lib.sel]));
+  $('#lib-sel-recipes').onclick = () => openSave([...lib.sel].filter(k=>k.startsWith('p:')).map(k=>k.slice(2)));
+  $('#btn-export-recipe').onclick = () => { toggleDevMenu(false); if(state.current) openSave([state.current]); };
   $('#lib-sel-paste').onclick = () => pasteToIds([...lib.sel].filter(k => k.startsWith('p:')).map(k => k.slice(2)));
   els.libSelDel.addEventListener('click', () => softDeletePhotos([...lib.sel]));
   els.libSearch.addEventListener('input', () => {
@@ -11929,4 +12009,154 @@ function autoLight() {
       $('#al-go').onclick = () => { closeModal(); apply(); };
     } else apply();
   } catch { toast('Auto Light could not analyze this preview.'); }
+}
+
+function updateMaskPreview(src, edit) {
+  let overlay = $('#local-mask-preview');
+  if (!edit.mask || holdingOriginal) { if (overlay) overlay.hidden = true; return; }
+  if (!overlay) {
+    overlay = document.createElement('canvas'); overlay.id = 'local-mask-preview';
+    overlay.setAttribute('aria-hidden','true'); els.canvasWrap.append(overlay);
+  }
+  const scale = Math.min(1, 1000 / Math.max(els.canvas.width, els.canvas.height));
+  const w = Math.max(1, Math.round(els.canvas.width * scale)), h = Math.max(1, Math.round(els.canvas.height * scale));
+  try {
+    const params = toGL(edit, photoById(state.current));
+    if (state.cropMode) params.maskCrop = FULL_CROP;
+    const rendered = renderToCompat(src, params, w, h);
+    overlay.width = w; overlay.height = h;
+    overlay.getContext('2d').drawImage(rendered,0,0);
+    overlay.hidden = false;
+  } catch (err) { overlay.hidden = true; console.warn('Mask preview unavailable',err); }
+}
+
+function openSubjectMask() {
+  if (!state.current || !currentImage) return;
+  const id = state.current, edit = ensureEdit(id), source = editOrientedSource(edit);
+  if (!source) { toast('No preview available for selection.'); return; }
+  const size = MASK_SIZE, sample = document.createElement('canvas');
+  sample.width = sample.height = size;
+  const sc = sample.getContext('2d', {willReadFrequently:true});
+  sc.drawImage(source,0,0,size,size);
+  let pixels;
+  try { pixels = sc.getImageData(0,0,size,size).data; }
+  catch { toast('This preview cannot be analyzed.'); return; }
+  const seed = suggestSeed(pixels,size,size);
+  let draft = edit.mask && edit.mask.orientation === orientationOf(edit) ? {...edit.mask}
+    : {...seed,tolerance:55,exposure:.35,saturation:0,invert:false,orientation:orientationOf(edit)};
+  openModal(`<h3>Subject mask</h3>
+    <p class="mnote">Click the subject or background to select a connected colour region. Adjust the tolerance to refine it. The green overlay shows the selected area.</p>
+    <canvas id="mask-picker" class="mask-picker"></canvas>
+    <button class="tbtn" id="mask-find">Suggest region</button>
+    <label class="mask-field">Colour tolerance <input id="mask-tol" type="range" min="10" max="150" value="${draft.tolerance}"></label>
+    <label class="mask-field">Local exposure <input id="mask-ev" type="range" min="-2" max="2" step=".05" value="${draft.exposure}"></label>
+    <label class="mask-field">Local saturation <input id="mask-sat" type="range" min="-100" max="100" value="${draft.saturation}"></label>
+    <label class="mask-field"><input id="mask-invert" type="checkbox" ${draft.invert?'checked':''}> Select outside region</label>
+    <div class="del-actions"><button class="tbtn" id="mask-cancel">Cancel</button>
+    ${edit.mask?'<button class="tbtn" id="mask-remove">Remove mask</button>':''}
+    <button class="tbtn primary" id="mask-apply">Apply mask</button></div>`);
+  const cv = $('#mask-picker'), ctx = cv.getContext('2d');
+  const k = Math.min(1, 440 / Math.max(source.width,source.height));
+  cv.width = Math.max(1,Math.round(source.width*k)); cv.height = Math.max(1,Math.round(source.height*k));
+  const refresh = () => {
+    draft.data = encodeMask(selectRegion(pixels,size,size,draft.x,draft.y,draft.tolerance));
+    ctx.drawImage(source,0,0,cv.width,cv.height);
+    const layer = maskCanvas({...draft,invert:!!draft.invert},draft.orientation);
+    const lc = layer.getContext('2d'); lc.globalCompositeOperation='source-in';
+    lc.fillStyle='rgba(70,220,150,.46)'; lc.fillRect(0,0,size,size);
+    ctx.drawImage(layer,0,0,cv.width,cv.height);
+  };
+  cv.onclick = e => {
+    const r = cv.getBoundingClientRect();
+    draft.x = clamp((e.clientX-r.left)/r.width,0,1);
+    draft.y = clamp((e.clientY-r.top)/r.height,0,1); refresh();
+  };
+  $('#mask-find').onclick = () => { Object.assign(draft,seed); refresh(); };
+  $('#mask-tol').oninput = e => { draft.tolerance = +e.target.value; refresh(); };
+  $('#mask-ev').oninput = e => { draft.exposure = +e.target.value; };
+  $('#mask-sat').oninput = e => { draft.saturation = +e.target.value; };
+  $('#mask-invert').onchange = e => { draft.invert = e.target.checked; refresh(); };
+  $('#mask-cancel').onclick = closeModal;
+  const apply = mask => {
+    flushHistory();
+    const ed = ensureEdit(id), before = cloneEdit(ed);
+    ed.mask = mask; commitHistory(id,'hist.localMask',before); saveStore();
+    closeModal(); scheduleRender(); toast(mask?'Subject mask applied.':'Subject mask removed.');
+  };
+  $('#mask-apply').onclick = () => apply(validMask(draft));
+  if ($('#mask-remove')) $('#mask-remove').onclick = () => apply(null);
+  refresh();
+}
+
+const EXPORT_RECIPE_KEY = 'joy.export.recipes.v1';
+function readExportRecipes() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(EXPORT_RECIPE_KEY) || '[]');
+    return Array.isArray(raw) ? raw.slice(0,100).map(cleanRecipe).filter(r=>r.id.startsWith('user-')) : [];
+  } catch { return []; }
+}
+function saveExportRecipes(recipes) {
+  try { localStorage.setItem(EXPORT_RECIPE_KEY,JSON.stringify(recipes.slice(-100))); return true; }
+  catch { return false; }
+}
+
+function openPresetSuggestions() {
+  const cv = wbSampleCanvas();
+  if (!cv || !state.current) { toast('Open a photograph first.'); return; }
+  try {
+    const sample = document.createElement('canvas'); sample.width=sample.height=96;
+    const ctx=sample.getContext('2d',{willReadFrequently:true}); ctx.drawImage(cv,0,0,96,96);
+    const ranked = suggestPresets(ctx.getImageData(0,0,96,96).data,presetLib.presets);
+    openModal(`<h3>Suggested looks</h3><p class="mnote">Suggestions use the photograph’s brightness, contrast and colour. Preview a look before applying it.</p>
+      <div class="suggested-looks">${ranked.map(r=>`<div class="mrow"><span><b>${esc(r.name)}</b><small>${esc(r.reasons.join(' · '))}</small></span>
+      <button class="tbtn" data-look-preview="${esc(r.id)}">Preview</button><button class="tbtn primary" data-look-apply="${esc(r.id)}">Apply</button></div>`).join('')}</div>
+      <button class="tbtn" id="looks-close">Close</button>`);
+    $('#looks-close').onclick=closeModal;
+    for(const b of els.modalBox.querySelectorAll('[data-look-preview]')) b.onclick=()=>{
+      const id=b.dataset.lookPreview; closeModal(); previewPreset(id,true);
+      toast('Previewing suggested look.',8000,{label:'Apply',onClick:()=>usePreset(id)});
+    };
+    for(const b of els.modalBox.querySelectorAll('[data-look-apply]')) b.onclick=()=>{closeModal();usePreset(b.dataset.lookApply);};
+  } catch { toast('Could not analyze this preview.'); }
+}
+
+async function findSimilarPhotos() {
+  const scope = [...photos];
+  if (scope.length<2) { toast('Add at least two photos to find similar images.'); return; }
+  openModal(`<h3>Find similar photos</h3><p class="mnote">Scanning the Catalog for visually similar images.</p>
+    <p id="similar-progress">0 / ${scope.length}</p><button class="tbtn" id="similar-cancel">Cancel</button>`);
+  let cancelled=false;
+  $('#similar-cancel').onclick=()=>{cancelled=true;closeModal();};
+  const canvas=document.createElement('canvas');canvas.width=9;canvas.height=8;
+  const ctx=canvas.getContext('2d',{willReadFrequently:true});
+  const results=[]; let failed=0;
+  for(let i=0;i<scope.length;i++) {
+    if(cancelled || !$('#similar-progress')) return;
+    const p=scope[i];
+    try {
+      const img=await loadImage(p.thumb || p.large);
+      ctx.clearRect(0,0,9,8);ctx.drawImage(img,0,0,9,8);
+      results.push({id:p.id,hash:photoHash(ctx.getImageData(0,0,9,8).data),
+        aspect:(p.width||1)/(p.height||1),time:p.time||0});
+    } catch { failed++; }
+    if(i%16===0) {
+      const progress=$('#similar-progress');if(progress) progress.textContent=`${i+1} / ${scope.length}`;
+      await new Promise(r=>setTimeout(r,0));
+    }
+  }
+  if(cancelled || !$('#similar-progress')) return;
+  const groups=buildSimilarityGroups(results,{ham:6,burstHam:6}).groups;
+  const html=groups.map((group,i)=>`<section class="similar-group"><h4>Group ${i+1} · ${group.length}</h4>
+    ${group.map(item=>{const p=photoById(item.id);return p?`<label class="vrow"><img src="${esc(p.thumb)}" alt=""><span>${esc(p.title)}</span><input type="checkbox" data-similar-id="${esc(p.id)}"></label>`:'';}).join('')}</section>`).join('');
+  openModal(`<h3>Possible similar photos</h3><p class="mnote">${groups.length} groups found. Review carefully. Similarity is approximate and no photos have been deleted.${failed?` ${failed} previews could not be read.`:''}</p>
+    <div class="similar-results">${html}</div><div class="del-actions"><button class="tbtn" id="similar-close">Close</button>
+    <button class="tbtn primary" id="similar-select" ${groups.length?'':'disabled'}>Select checked in Catalog</button></div>`);
+  $('#similar-close').onclick=closeModal;
+  $('#similar-select').onclick=()=>{
+    const ids=[...els.modalBox.querySelectorAll('[data-similar-id]:checked')].map(x=>x.dataset.similarId);
+    if(!ids.length) {toast('Check photos to select first.');return;}
+    closeModal();setLibCollection('all');
+    lib.sel=new Set(ids.map(id=>'p:'+id));renderLibrary();
+    toast(`${ids.length} photos selected for review.`);
+  };
 }

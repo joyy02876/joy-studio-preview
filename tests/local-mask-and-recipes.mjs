@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+const load = async p => import('data:text/javascript;base64,'+Buffer.from(await readFile(new URL(p,import.meta.url),'utf8')).toString('base64'));
+const {selectRegion,encodeMask,decodeMask,validMask} = await load('../js/local-mask.js');
+const {cleanRecipe,exportDimensions} = await load('../js/export-recipes.js');
+const pixels=Uint8ClampedArray.from(Array.from({length:9},(_,i)=>i<2?[255,0,0,255]:[0,0,255,255]).flat());
+const mask=selectRegion(pixels,3,3,0,0,30);
+assert(mask[0]>0 && mask[8]===0);
+assert.deepEqual(decodeMask(encodeMask(mask)),mask);
+assert.equal(validMask({data:'bad'}),null);
+assert.deepEqual(exportDimensions(6000,4000,3000),[3000,2000]);
+assert.deepEqual(exportDimensions(800,600,3000),[800,600]);
+assert.equal(cleanRecipe({quality:500,maxSize:-5,suffix:'a/b'}).quality,100);
+console.log('PASS region selection, mask encoding and export recipe validation');

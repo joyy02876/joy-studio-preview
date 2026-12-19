@@ -53,3 +53,12 @@ RAW display uses embedded previews where available. Check the browser and input 
 The new browser workflow check uses 320 generated images. Run `node tests/auto-light.mjs` for deterministic tonal checks and `tests/next-iteration.mjs` against a running local server and Chrome debugging endpoint for the workflow check.
 
 WebGL parity requires a browser with working WebGL2. The CPU fallback is available when WebGL2 is missing. Historical v59 reports describe the original release.
+
+## v61 creative tools
+
+- Develop → Light → Subject mask offers an on-device suggested region. Click the image to choose a different connected colour region, adjust tolerance, invert the selection for the background, and apply local exposure or saturation. The mask is saved with the edit and rendered in exports. This is a colour-based assisted selection and can miss complex edges, hair, or similarly coloured backgrounds. It has no semantic person or sky model. Masks are excluded from XMP and copy/paste.
+- Develop’s Presets panel offers suggested looks based on measured brightness, contrast, and colour. Preview or apply a suggestion explicitly.
+- Export recipes are available from the Develop menu and selected Catalog or Cull photos. Choose a built-in recipe or save custom JPEG quality, longest edge, format and filename suffix on this device.
+- Catalog → More → Find similar photos groups approximate perceptual matches for manual review. It never deletes photos automatically.
+
+Run `node tests/local-mask-and-recipes.mjs` for unit checks. `tests/mask-recipe-browser.mjs` checks masking, suggested looks, export and similarity review against a running local server and Chrome debugging endpoint.
