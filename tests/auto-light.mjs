@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+const src = await readFile(new URL('../js/auto-light.js', import.meta.url), 'utf8');
+const { suggestLight } = await import('data:text/javascript;base64,' + Buffer.from(src).toString('base64'));
+const frame = (values) => Uint8ClampedArray.from(values.flatMap(v => [v,v,v,255]));
+const dark = suggestLight(frame([15,25,35,45,55]));
+const bright = suggestLight(frame([200,220,230,240,255]));
+const mid = suggestLight(frame([75,100,120,145,175]));
+assert(dark.exposure > 0);
+assert(bright.exposure < 0);
+assert(Math.abs(mid.exposure) < .1);
+assert(bright.highlights < 0);
+assert.deepEqual(suggestLight(frame([15,25,35,45,55])), dark);
+assert.throws(() => suggestLight(new Uint8Array(4)));
+console.log('PASS Auto Light tonal distributions and deterministic output');

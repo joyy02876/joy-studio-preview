@@ -1,0 +1,55 @@
+# JOY STUDIO
+
+A local-first photography workspace for organizing, culling, editing and exporting images. The supplied project is the v59 static web app.
+
+## Run locally
+
+From this folder, start a static server:
+
+```sh
+python3 -m http.server 4173
+```
+
+Open http://localhost:4173/ in a modern browser. Use localhost or HTTPS for features that require a secure context. Browser support for file access, WebGL and video codecs varies.
+
+No build step or package installation is required. Import photos from the Library or use the bundled samples.
+
+## Checks
+
+With Node.js 22 or newer:
+
+```sh
+node tests/i18n-parity.mjs
+for file in js/*.js tests/*.mjs; do node --input-type=module --check < "$file" || break; done
+```
+
+The remaining acceptance tests drive Chrome through its debugging protocol. Start a separate Chrome profile with remote debugging on port 9223 and serve the app on port 4173. Individual tests may require additional fixtures or environment settings. Review each test header before running it.
+
+## Optional cloud sync
+
+Configure your own Supabase project using `supabase/schema.sql`. In Settings, enter the project URL and public anonymous or publishable key. Never use a service-role key in the browser. Sync and preview uploads are optional.
+
+## Project layout
+
+- `index.html`, `css/`, `js/` — application
+- `assets/samples/` — sample photographs
+- `tests/` — acceptance and regression tests
+- `report-*.html` — historical delivery reports
+- `supabase/` — optional cloud schema
+
+RAW display uses embedded previews where available. Check the browser and input format for supported export capabilities.
+
+## v60 workflow update
+
+- The wordmark opens Catalog. The adjacent icon reopens the Welcome Tour.
+- Beginner, Intermediate and Professional share the same editing tools. Change the level in Settings → Guidance. Coach opens on request.
+- Develop → Light → Auto Light analyzes the unadjusted preview and applies a conservative, undoable tonal recipe. Reapplying after manual changes asks before replacing them.
+- Develop's menu offers quick edit copy and paste, with selective copy available in the existing dialog. Command/Ctrl+C and V work in Develop outside text fields. Library and Cull selections support paste.
+- Cull supports selecting across the current view and batch deletion. Browser imports go to Recently Deleted. Folder references are unlinked without deleting disk files.
+- Smart Sort supports session-scoped removal and restoration through its own Recently Deleted control. Catalog entries and source files remain untouched.
+
+### Verification notes
+
+The new browser workflow check uses 320 generated images. Run `node tests/auto-light.mjs` for deterministic tonal checks and `tests/next-iteration.mjs` against a running local server and Chrome debugging endpoint for the workflow check.
+
+WebGL parity requires a browser with working WebGL2. The CPU fallback is available when WebGL2 is missing. Historical v59 reports describe the original release.
