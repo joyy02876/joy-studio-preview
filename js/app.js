@@ -1,34 +1,38 @@
+import {estimateHorizon} from './horizon.js';
+import {designThemeWithAssistant,readCreation,saveCreation,applyCreation} from './theme-studio.js';
+import {initCompanion} from './companion.js';
+let companion=null;
 import {decodeRaw} from './raw-decode.js';
 import { segmentPerson, personSelection } from './person-mask.js';
 import { photoHash } from './similar-photos.js';
-import { buildSimilarityGroups } from './smartsort-engine.js?v=62';
+import { buildSimilarityGroups } from './smartsort-engine.js?v=63';
 import { suggestPresets } from './preset-suggestions.js';
 import { MASK_SIZE, selectRegion, suggestSeed, encodeMask, validMask, maskCanvas, paintMask } from './local-mask.js';
 import { BUILTIN_RECIPES, cleanRecipe, exportDimensions } from './export-recipes.js';
 import { suggestLight } from './auto-light.js';
-import { Renderer, Renderer2D, webgl2Available, shaderExcerpt } from './gl.js?v=62';
-import { createSlider } from './sliders.js?v=62';
-import { parsePresetXmp, buildPresetXmp, ratingXmp, HSL_CHANNELS } from './xmp.js?v=62';
-import { t, getLang, setLang, applyI18n } from './i18n.js?v=62';
+import { Renderer, Renderer2D, webgl2Available, shaderExcerpt } from './gl.js?v=63';
+import { createSlider } from './sliders.js?v=63';
+import { parsePresetXmp, buildPresetXmp, ratingXmp, HSL_CHANNELS } from './xmp.js?v=63';
+import { t, getLang, setLang, applyI18n } from './i18n.js?v=63';
 const tN = (key, n, vars = {}) => t(n === 1 ? `${key}One` : key, { n, ...vars });
 import {
   listLocal, getLocal, putLocal, importFile, failedImportRecord, isSupported, canUseFs, listFolders, putFolder, removeFolderLocal,
   getCachedThumb, putCachedThumb, clearPhotos, clearThumbs, listDirectory, walkProject, findSidecar,
   ensurePermission, permissionState, verifyCopy, storageEstimate, removeLocal,
-} from './library.js?v=62';
-import { createWheel } from './wheels.js?v=62';
-import { CloudAccount } from './account.js?v=62';
-import { initSmartSort, openSmart, closeSmart, isSmartOpen, rerenderSmartSort } from './smartsort.js?v=62';
-import * as adaptive from './adaptive.js?v=62';
+} from './library.js?v=63';
+import { createWheel } from './wheels.js?v=63';
+import { CloudAccount } from './account.js?v=63';
+import { initSmartSort, openSmart, closeSmart, isSmartOpen, rerenderSmartSort } from './smartsort.js?v=63';
+import * as adaptive from './adaptive.js?v=63';
 import {
   initPhotoCoach, onPhotoChange, onLeaveEdit, openCoach, closeCoach, toggleCoach, isCoachOpen,
   getCoachCounts, rerenderCoach, guidancePaneHTML, bindGuidancePane,
-} from './coach.js?v=62';
-import { mergeCoachFields } from './coach-engine.js?v=62';
-import { initConsistency, openConsistency, getConsistencySnapshot } from './consistency.js?v=62';
-import { mergeConsistencyFields } from './consistency-engine.js?v=62';
-import { PROFILE_LEGACY, PROFILE_STUDIO, PROFILE_PREF_KEY, normalizeProfile, profileFor } from './colour-profile.js?v=62';
-import * as rawdiag from './rawdiag.js?v=62';
+} from './coach.js?v=63';
+import { mergeCoachFields } from './coach-engine.js?v=63';
+import { initConsistency, openConsistency, getConsistencySnapshot } from './consistency.js?v=63';
+import { mergeConsistencyFields } from './consistency-engine.js?v=63';
+import { PROFILE_LEGACY, PROFILE_STUDIO, PROFILE_PREF_KEY, normalizeProfile, profileFor } from './colour-profile.js?v=63';
+import * as rawdiag from './rawdiag.js?v=63';
 
 const HSL_KEYS = HSL_CHANNELS.map(([key]) => key);
 const GRADES = ['shadows', 'midtones', 'highlights', 'global'];
@@ -218,7 +222,7 @@ function newEdit() {
     nrLuma: 0, nrLumaDetail: 50, nrLumaContrast: 0,
     nrColor: 0, nrColorDetail: 50, nrColorSmooth: 50,
     ca: 0, vigCorr: 0,
-    rotate: 0, perspV: 0, perspH: 0, distortion: 0,
+    rotate: 0, levelFit: false, perspV: 0, perspH: 0, distortion: 0,
     flipH: false, flipV: false, orientation: 0, lensCorr: false,
     wbMode: 'shot', profile: PROFILE_LEGACY,
     hsl: hslZero(), grading: gradeZero(), curves: identityCurves(),
@@ -672,6 +676,7 @@ function commitHistory(id, label, before = null) {
   if (h.stack.length > 80) h.stack.splice(0, h.stack.length - 80);
   h.idx = h.stack.length - 1;
   saveEditHist();
+  if(label!=='hist.initial') companion?.activity();
 }
 
 let histTimer = 0;
@@ -1021,6 +1026,7 @@ function normalizeEdit(raw = {}) {
   const e = newEdit();
   for (const k of NUMERIC_KEYS) if (Number.isFinite(raw[k])) e[k] = raw[k];
   clampEdit(e);
+  e.levelFit = !!raw.levelFit;
   e.bw = !!raw.bw;
   e.flipH = !!raw.flipH;
   e.flipV = !!raw.flipV;
@@ -1081,6 +1087,7 @@ function ensureEdit(id) {
 function applyEdit(target, source) {
   const next = normalizeEdit(source);
   for (const k of NUMERIC_KEYS) target[k] = next[k];
+  target.levelFit = next.levelFit;
   target.bw = next.bw;
   target.flipH = next.flipH;
   target.flipV = next.flipV;
@@ -1194,7 +1201,7 @@ function toGL(edit, photo = null) {
     profile59: e.profile === PROFILE_STUDIO,
     rawTone: p?.previewFrom === 'libraw',
     vigCorr: clamp(e.vigCorr / 100 + (lens ? lens.vig : 0), -1, 1),
-    rot: e.rotate,
+    rot: e.levelFit?0:e.rotate, levelFit:false,
     perspV: e.perspV / 100,
     perspH: e.perspH / 100,
     distort: clamp(e.distortion / 100 + (lens ? lens.distort : 0), -1.5, 1.5),
@@ -1515,6 +1522,18 @@ function orientedSource(img, q) {
   return cv;
 }
 
+let levelCache={source:null,angle:0,result:null};
+function levelSource(source,edit) {
+  if(!source || !edit.levelFit || !edit.rotate)return source;
+  const angle=edit.rotate;
+  if(levelCache.source===source && levelCache.angle===angle)return levelCache.result;
+  const w=source.width,h=source.height,a=angle*Math.PI/180,cs=Math.abs(Math.cos(a)),sn=Math.abs(Math.sin(a)),aspect=w/h;
+  const zoom=Math.max(1,cs+sn/aspect,cs+sn*aspect);
+  const cv=document.createElement('canvas');cv.width=w;cv.height=h;
+  const ctx=cv.getContext('2d');ctx.imageSmoothingQuality='high';ctx.translate(w/2,h/2);ctx.rotate(-a);ctx.scale(zoom,zoom);
+  ctx.drawImage(source,-w/2,-h/2,w,h);
+  levelCache={source,angle,result:cv};return cv;
+}
 function editOrientedSource(edit) {
   if (!currentImage) return null;
   const q = orientationOf(edit);
@@ -1530,8 +1549,8 @@ function orientedDims(img, edit) {
 
 function displaySource(edit) {
   const c = state.cropMode ? FULL_CROP : normCrop(edit.crop);
-  const base = editOrientedSource(edit);
-  const key = `${orientedCache.key}:${c.x.toFixed(4)}:${c.y.toFixed(4)}:${c.w.toFixed(4)}:${c.h.toFixed(4)}`;
+  const base = levelSource(editOrientedSource(edit),edit);
+  const key = `${orientedCache.key}:${edit.levelFit?edit.rotate:0}:${c.x.toFixed(4)}:${c.y.toFixed(4)}:${c.w.toFixed(4)}:${c.h.toFixed(4)}`;
   if (croppedCache.key !== key) croppedCache = { key, src: cropSource(base, c) };
   return croppedCache.src;
 }
@@ -2621,13 +2640,16 @@ function zoomAt(sc, e) {
 }
 
 /* ------------------------------------------------------------- modal + save */
+let modalCleanup=null;
 function openModal(html) {
+  if(modalCleanup){const fn=modalCleanup;modalCleanup=null;fn();}
   els.modalBox.innerHTML = html;
   els.modal.hidden = false;
 }
 
 function closeModal() {
   if (finalize.busy) return;
+  if(modalCleanup){const fn=modalCleanup;modalCleanup=null;fn();}
   els.modal.hidden = true;
   els.modalBox.innerHTML = '';
 }
@@ -2683,7 +2705,7 @@ async function jpegFor(p, recipe = null) {
   const source=await exportSource(p);
   try {
     const edit=ensureEdit(p.id);
-    const base=cropSource(orientedSource(source.image,orientationOf(edit)),normCrop(edit.crop));
+    const base=cropSource(levelSource(orientedSource(source.image,orientationOf(edit)),edit),normCrop(edit.crop));
     let w=base.width,h=base.height;
     const maxDim=Math.max(w,h);
     if(maxDim>12000) {const s=12000/maxDim;w=Math.max(1,Math.round(w*s));h=Math.max(1,Math.round(h*s));}
@@ -3360,7 +3382,7 @@ async function versionThumb(baseId, editId) {
   const img = await loadImage(base.preview);
   const edit = ensureEdit(editId);
   const cr = normCrop(edit.crop);
-  const oriented = orientedSource(img, orientationOf(edit));
+  const oriented = levelSource(orientedSource(img, orientationOf(edit)),edit);
   const src = isFullCrop(cr) ? oriented : cropSource(oriented, cr);
   const scale = Math.min(1, 420 / Math.max(1, src.width));
   const w = Math.max(40, Math.round(src.width * scale));
@@ -7530,6 +7552,7 @@ function setTabs(view) {
 }
 
 async function enterEdit(id) {
+  setTimeout(()=>{if(state.current===id && state.view==='edit') companionNote();},1800);
   const p = photoById(id);
   if (!p) return;
   const rawButton=$('#develop-original-raw');
@@ -8178,7 +8201,7 @@ function makeFramed(base, vw, vh) {
 async function photoBase(p) {
   const img = await loadImage(p.originalUrl && !p.raw ? p.originalUrl : p.large);
   const edit = ensureEdit(p.id);
-  return { edit, base: cropSource(orientedSource(img, orientationOf(edit)), normCrop(edit.crop)) };
+  return { edit, base: cropSource(levelSource(orientedSource(img, orientationOf(edit)),edit), normCrop(edit.crop)) };
 }
 
 /* Renders a before/after clip for one photo or an equal-split sequence.
@@ -9591,6 +9614,30 @@ function bindEvents() {
     drawGuides();
   });
   els.cropAspect.addEventListener('change', setAspect);
+  const horizon=$('#horizon-angle'),fill=$('#horizon-fill'),value=$('#horizon-value');
+  let horizonBefore=null;
+  const syncHorizon=()=>{
+    const e=state.current?ensureEdit(state.current):newEdit();
+    horizon.value=e.rotate;fill.checked=e.levelFit || !e.rotate;value.textContent=e.rotate.toFixed(1)+'°';
+  };
+  els.cropBtn.addEventListener('click',syncHorizon);
+  horizon.addEventListener('input',()=>{
+    if(!state.current)return;
+    const e=ensureEdit(state.current);horizonBefore ||= cloneEdit(e);
+    e.rotate=+horizon.value;e.levelFit=fill.checked;
+    value.textContent=e.rotate.toFixed(1)+'°';scheduleRender();saveSoon();
+  });
+  horizon.addEventListener('change',()=>{
+    if(horizonBefore && state.current)commitHistory(state.current,'hist.geom',horizonBefore);
+    horizonBefore=null;
+  });
+  fill.addEventListener('change',()=>{
+    if(!state.current)return;
+    const e=ensureEdit(state.current),before=cloneEdit(e);e.levelFit=fill.checked;
+    commitHistory(state.current,'hist.geom',before);scheduleRender();saveSoon();
+  });
+  $('#horizon-auto').onclick=()=>openHorizonGuide(syncHorizon);
+
   els.cropUi.addEventListener('pointerdown', cropDown);
   els.cropUi.addEventListener('pointermove', cropMove);
   els.cropUi.addEventListener('pointerup', cropUp);
@@ -10045,13 +10092,14 @@ const CANVASBG_KEY = 'joy.canvasbg.v1';
 const SIDEBAR_KEY = 'joy.sidebar.v1';
 const WSNAME_KEY = 'joy.wsname.v1';
 const OB_KEY = 'joy.onboard.v1';
-const THEMES = ['atelier', 'studio', 'darkroom'];
+const THEMES = ['atelier', 'studio', 'creation'];
+let creation=readCreation();
 const MODES = ['light', 'dark', 'system'];
 const CANVAS_BGS = ['dark', 'light', 'grey'];
 const THEME_COLORS = {
   atelier: { light: '#F4F0E8', dark: '#17130F' },
   studio: { light: '#EEF1F6', dark: '#0b0c0e' },
-  darkroom: { light: '#EFEAE2', dark: '#121110' },
+  creation: { light: '#EFEAE2', dark: '#121110' },
 };
 const darkMq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 
@@ -10085,9 +10133,11 @@ function syncMetaColor() {
 }
 
 function applyTheme(name, { persist = true } = {}) {
-  const theme = THEMES.includes(name) ? name : 'atelier';
+  const theme = name==='darkroom'?'creation':THEMES.includes(name) ? name : 'atelier';
   const prev = document.documentElement.dataset.theme;
   document.documentElement.dataset.theme = theme;
+  applyCreation(creation,theme==='creation',document.documentElement.dataset.mode||currentMode());
+  companion?.update();
   if (prev && prev !== theme) {
     document.documentElement.classList.add('theme-fade');
     clearTimeout(applyTheme._fade);
@@ -10106,6 +10156,7 @@ function applyTheme(name, { persist = true } = {}) {
 function applyMode(pref, { persist = true } = {}) {
   const p = MODES.includes(pref) ? pref : 'system';
   document.documentElement.dataset.mode = resolvedMode(p);
+  applyCreation(creation,currentTheme()==='creation',document.documentElement.dataset.mode);
   if (persist) { try { localStorage.setItem(MODE_KEY, JSON.stringify(p)); } catch { /* private mode */ } }
   syncMetaColor();
   syncSettingsButtons();
@@ -10119,9 +10170,9 @@ function syncSettingsButtons() {
   const theme = currentTheme();
   const pref = modePref();
   const mode = resolvedMode();
-  const themeKey = `theme.${theme}`;
+  const themeName=theme==='creation'?'Your Own Creation':t(`theme.${theme}`);
   const modeKey = pref === 'light' ? 'settings.modeLight' : pref === 'dark' ? 'settings.modeDark' : 'settings.modeSystem';
-  const label = `${t('settings.title')} · ${t(themeKey)} · ${t(modeKey)}`;
+  const label = `${t('settings.title')} · ${themeName} · ${t(modeKey)}`;
   for (const b of [els.btnSettings, els.mSettings]) {
     if (!b) continue;
     b.title = label;
@@ -10186,8 +10237,8 @@ const tpHTML = (theme) => `<span class="tp" data-theme="${theme}"><span class="t
 function themeCardHTML(active) {
   return THEMES.map((id) => `<button type="button" class="theme-card${id === active ? ' on' : ''}" data-theme-choice="${id}" aria-pressed="${id === active}">
     ${tpHTML(id)}
-    <span class="tc-name">${t(`theme.${id}`)}</span>
-    <span class="tc-desc">${t(`theme.${id}Desc`)}</span>
+    <span class="tc-name">${id==='creation'?'Your Own Creation':t(`theme.${id}`)}</span>
+    <span class="tc-desc">${id==='creation'?'Design your own world':t(`theme.${id}Desc`)}</span>
   </button>`).join('');
 }
 
@@ -10310,7 +10361,7 @@ function renderHome() {
       </div>
       <div class="home-tools" role="group" aria-label="${esc(t('home.quickSettings'))}">
         <button type="button" class="home-tool" data-act="cycle-theme" title="${esc(t('home.appearanceHint'))}">
-          <span class="home-tool-dot" aria-hidden="true"></span>${esc(t(`theme.${currentTheme()}`))}
+          <span class="home-tool-dot" aria-hidden="true"></span>${esc(currentTheme()==='creation'?'Your Own Creation':t(`theme.${currentTheme()}`))}
         </button>
         <button type="button" class="home-tool" data-act="language" title="${esc(t('lang.switch'))}">${getLang().toUpperCase()}</button>
         <button type="button" class="home-tool" data-act="help" title="${esc(t('help.title'))}" aria-label="${esc(t('help.title'))}">?</button>
@@ -10394,7 +10445,7 @@ function homeAct(act, el) {
       const next = THEMES[(THEMES.indexOf(currentTheme()) + 1) % THEMES.length];
       applyTheme(next);
       renderHome();
-      toast(t('theme.cycleToast', { name: t(`theme.${next}`) }));
+      toast(t('theme.cycleToast', { name: next==='creation'?'Your Own Creation':t(`theme.${next}`) }));
       break;
     }
     case 'language':
@@ -10992,6 +11043,12 @@ function renderSettingsPane() {
         <h4>${esc(t('settings.appearance'))}</h4>
         <p class="set-lead">${esc(t('settings.appearanceNote'))}</p>
         <div class="set-themes" id="set-themes">${themeCardHTML(currentTheme())}</div>
+        <div class="set-actions"><button class="tbtn" id="theme-designer">Design your theme…</button></div>
+      </div>
+      <div class="set-group">
+        <h4>Editing companion</h4><p class="set-lead">A little friend that moves around your workspace and shares editing notes.</p>
+        <label class="mask-field"><input type="checkbox" id="pet-enabled" ${companion?.preferences().enabled?'checked':''}> Show companion</label>
+        <label class="mask-field"><input type="checkbox" id="pet-quiet" ${companion?.preferences().quiet?'checked':''}> Quiet messages</label>
       </div>
       <div class="set-group">
         <h4>${esc(t('settings.displayMode'))}</h4>
@@ -11075,6 +11132,9 @@ function bindSettingsPane() {
   const pane = els.setPane;
   if (!pane) return;
   bindThemeChoices(pane);
+  pane.querySelector('#theme-designer')?.addEventListener('click',openThemeDesigner);
+  pane.querySelector('#pet-enabled')?.addEventListener('change',e=>companion?.configure({enabled:e.target.checked}));
+  pane.querySelector('#pet-quiet')?.addEventListener('change',e=>companion?.configure({quiet:e.target.checked}));
   for (const b of pane.querySelectorAll('[data-mode-choice]')) {
     b.addEventListener('click', () => applyMode(b.dataset.modeChoice));
   }
@@ -11547,7 +11607,7 @@ const coachBridge = {
     if (!p) throw new Error('photo not found');
     const img = await loadImage(p.preview);
     const ed = normalizeEdit(ensureEdit(id));
-    const base = cropSource(orientedSource(img, orientationOf(ed)), normCrop(ed.crop));
+    const base = cropSource(levelSource(orientedSource(img, orientationOf(ed)),ed), normCrop(ed.crop));
     const bw = base.width || img.width;
     const bh = base.height || img.height;
     const scale = Math.min(1, COACH_FRAME_MAX / Math.max(bw, bh));
@@ -11613,7 +11673,7 @@ const consistencyBridge = {
     if (!p) throw new Error('photo not found');
     const img = await loadImage(p.preview);
     const ed = normalizeEdit(ensureEdit(id));
-    const base = cropSource(orientedSource(img, orientationOf(ed)), normCrop(ed.crop));
+    const base = cropSource(levelSource(orientedSource(img, orientationOf(ed)),ed), normCrop(ed.crop));
     let params;
     if (!fields || !Object.keys(fields).length) {
       params = toGL(ed, p);
@@ -12072,7 +12132,7 @@ function openMaskManager() {
 }
 function openSubjectMask(index=0) {
   if (!state.current || !currentImage) return;
-  const id = state.current, edit = ensureEdit(id), source = editOrientedSource(edit);
+  const id = state.current, edit = ensureEdit(id), source = levelSource(editOrientedSource(edit),edit);
   if (!source) { toast('No preview available for selection.'); return; }
   const size = MASK_SIZE, sample = document.createElement('canvas');
   sample.width = sample.height = size;
@@ -12282,3 +12342,75 @@ async function findSimilarPhotos() {
     toast(`${ids.length} photos selected for review.`);
   };
 }
+
+// Theme designer and horizon tools.
+function openThemeDesigner() {
+  let draft={...creation},original={...creation},was=currentTheme();
+  openModal(`<h3>Your Own Creation</h3><p class="mnote">Describe a world, colour or mood. The assistant creates a palette you can adjust. Available on-device AI is used when supported.</p>
+    <textarea id="theme-prompt" rows="3" placeholder="A magical wizard library with purple and gold"></textarea>
+    <div class="mask-options"><button class="tbtn" data-theme-prompt="Harry Potter wizard library">Wizard</button>
+    <button class="tbtn" data-theme-prompt="Cosmic space">Space</button><button class="tbtn" data-theme-prompt="Pastel pink">Pastel</button>
+    <button class="tbtn" data-theme-prompt="Ocean blue">Ocean</button></div>
+    <button class="tbtn primary" id="theme-generate">Create palette</button><p class="mnote" id="theme-status" role="status"></p>
+    <label class="mask-field">Theme name <input id="theme-name" maxlength="40" value="${esc(draft.name)}"></label>
+    <label class="mask-field">Colour hue <input id="theme-hue" type="range" min="0" max="360" value="${draft.hue}"></label>
+    <label class="mask-field">Accent hue <input id="theme-accent" type="range" min="0" max="360" value="${draft.accentHue??42}"></label>
+    <label class="mask-field">Companion <select id="theme-pet"><option value="cat">Cat</option><option value="owl">Owl</option></select></label>
+    <label class="mask-field"><input id="theme-dark" type="checkbox" ${draft.dark?'checked':''}> Dark palette preview</label>
+    <div class="del-actions"><button class="tbtn" id="theme-cancel">Cancel</button><button class="tbtn primary" id="theme-save">Save theme</button></div>`);
+  const sync=()=>{$('#theme-name').value=draft.name;$('#theme-hue').value=draft.hue;$('#theme-accent').value=draft.accentHue??42;$('#theme-pet').value=draft.pet;$('#theme-dark').checked=draft.dark;};
+  const preview=()=>{creation={...draft};applyTheme('creation',{persist:false});
+    document.documentElement.dataset.mode=draft.dark?'dark':'light';applyCreation(creation,true,document.documentElement.dataset.mode);companion?.update();};
+  sync();
+  for(const b of document.querySelectorAll('[data-theme-prompt]')) b.onclick=()=>{$('#theme-prompt').value=b.dataset.themePrompt;};
+  $('#theme-generate').onclick=async()=>{
+    const p=$('#theme-prompt').value.trim(),status=$('#theme-status');if(!p)return;
+    status.textContent='Creating palette…';$('#theme-generate').disabled=true;
+    const result=await designThemeWithAssistant(p,draft);
+    if(!status.isConnected)return;
+    draft=result.theme;sync();preview();status.textContent='Created with '+result.source+'.';$('#theme-generate').disabled=false;
+  };
+  $('#theme-accent').oninput=e=>{draft.accentHue=+e.target.value;preview();};
+  $('#theme-name').oninput=e=>{draft.name=e.target.value;};
+  $('#theme-hue').oninput=e=>{draft.hue=+e.target.value;preview();};
+  $('#theme-pet').onchange=e=>{draft.pet=e.target.value;preview();};
+  $('#theme-dark').onchange=e=>{draft.dark=e.target.checked;preview();};
+  const restore=()=>{creation=original;applyTheme(was,{persist:false});applyMode(modePref(),{persist:false});};
+  modalCleanup=restore;
+  const cancel=()=>closeModal();
+  $('#theme-cancel').onclick=cancel;
+  $('#theme-save').onclick=()=>{creation={...draft,name:draft.name.trim()||'My Creation'};saveCreation(creation);
+    modalCleanup=null;applyTheme('creation');applyMode(creation.dark?'dark':'light');closeModal();toast('Your theme was saved.');};
+}
+function companionNote() {
+  if(!currentImage)return;
+  try {
+    const cv=wbSampleCanvas();if(!cv)return;
+    const c=document.createElement('canvas');c.width=c.height=64;const ctx=c.getContext('2d',{willReadFrequently:true});
+    ctx.drawImage(cv,0,0,64,64);const a=ctx.getImageData(0,0,64,64).data;
+    let high=0,low=0;for(let i=0;i<a.length;i+=4){const y=.2126*a[i]+.7152*a[i+1]+.0722*a[i+2];high+=y>245;low+=y<20;}
+    const note=high>200?'Your highlights look bright. Try lowering Highlights a little.':low>300?'There are deep shadows here. Try lifting Shadows if you want more detail.':'Your photo is ready. Take a look at the horizon and light.';
+    companion?.message(note);
+  }catch{}
+}
+function openHorizonGuide(sync) {
+  if(!state.current||!currentImage)return;
+  const id=state.current,src=editOrientedSource(ensureEdit(id));let points=[];
+  openModal(`<h3>Level the horizon</h3><p class="mnote">Click two points along a horizon or a straight edge. You can also try automatic detection.</p>
+    <canvas class="mask-picker" id="horizon-guide"></canvas><p id="horizon-help" role="status">Choose two points.</p>
+    <div class="del-actions"><button class="tbtn" id="horizon-cancel">Cancel</button><button class="tbtn" id="horizon-detect">Detect horizon</button><button class="tbtn primary" id="horizon-apply" disabled>Apply</button></div>`);
+  const cv=$('#horizon-guide'),k=Math.min(1,600/Math.max(src.width,src.height));cv.width=Math.round(src.width*k);cv.height=Math.round(src.height*k);
+  const ctx=cv.getContext('2d');let angle=null;
+  const draw=()=>{ctx.drawImage(src,0,0,cv.width,cv.height);if(points.length){ctx.strokeStyle='#50e3b0';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(points[0].x,points[0].y);ctx.lineTo(points[1]?.x??points[0].x+1,points[1]?.y??points[0].y+1);ctx.stroke();}};
+  const ready=a=>{angle=Math.max(-45,Math.min(45,a));$('#horizon-help').textContent='Correction '+angle.toFixed(1)+'°';$('#horizon-apply').disabled=false;};
+  cv.onclick=e=>{const r=cv.getBoundingClientRect();if(points.length===2)points=[];
+    points.push({x:(e.clientX-r.left)*cv.width/r.width,y:(e.clientY-r.top)*cv.height/r.height});
+    if(points.length===2){let a=Math.atan2(points[1].y-points[0].y,points[1].x-points[0].x)*180/Math.PI;while(a>90)a-=180;while(a< -90)a+=180;if(Math.abs(a)>45)a-=Math.sign(a)*90;ready(a);}draw();};
+  $('#horizon-detect').onclick=()=>{const d=ctx.getImageData(0,0,cv.width,cv.height);const r=estimateHorizon(d.data,cv.width,cv.height);
+    ready(r.angle);$('#horizon-help').textContent+=r.confidence<.08?' · Low confidence, check the result.':' · Check the result.';};
+  $('#horizon-cancel').onclick=closeModal;
+  $('#horizon-apply').onclick=()=>{if(angle===null)return;const ed=ensureEdit(id),before=cloneEdit(ed);ed.rotate=+angle.toFixed(1);ed.levelFit=true;
+    commitHistory(id,'hist.geom',before);saveSoon();closeModal();sync();scheduleRender();};
+  draw();
+}
+companion=initCompanion({getTheme:()=>currentTheme()==='creation'?creation:{pet:'cat'}});

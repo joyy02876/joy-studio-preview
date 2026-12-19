@@ -36,7 +36,7 @@ uniform float u_texture, u_clarity, u_dehaze;
 uniform float u_sharp, u_sharpRadius, u_sharpDetail, u_sharpMask;
 uniform float u_nrL, u_nrLDetail, u_nrLContrast, u_nrC, u_nrCDetail, u_nrCSmooth;
 uniform float u_ca, u_vigCorr, u_distort;
-uniform float u_rot, u_flipH, u_flipV, u_perspV, u_perspH;
+uniform float u_levelFit, u_rot, u_flipH, u_flipV, u_perspV, u_perspH;
 
 /* Array constructors such as float[4](a,b,c,d) crash the GLSL compiler on a
    number of Android GPUs (ANGLE reports "s0032: no default precision defined
@@ -181,6 +181,11 @@ vec2 warpUV(vec2 uv) {
   if (u_flipH > 0.5) p.x = -p.x;
   if (u_flipV > 0.5) p.y = -p.y;
   float asp = u_res.x / max(u_res.y, 1.0);
+  float a0 = radians(u_rot);
+  if(u_levelFit > 0.5) {
+    float cs0=abs(cos(a0)), sn0=abs(sin(a0));
+    p /= max(1.0,max(cs0+sn0/asp,cs0+sn0*asp));
+  }
   vec2 pa = p * vec2(asp, 1.0);
   float a = radians(u_rot);
   float cs = cos(a), sn = sin(a);
@@ -409,7 +414,7 @@ const UNIFORMS = [
   'u_sharp', 'u_sharpRadius', 'u_sharpDetail', 'u_sharpMask',
   'u_nrL', 'u_nrLDetail', 'u_nrLContrast', 'u_nrC', 'u_nrCDetail', 'u_nrCSmooth',
   'u_ca', 'u_vigCorr', 'u_distort',
-  'u_rot', 'u_flipH', 'u_flipV', 'u_perspV', 'u_perspH',
+  'u_levelFit', 'u_rot', 'u_flipH', 'u_flipV', 'u_perspV', 'u_perspH',
 ];
 
 const ZERO8 = new Float32Array(8);
@@ -655,6 +660,7 @@ export class Renderer {
     gl.uniform1f(this.u.u_ca, p.ca || 0);
     gl.uniform1f(this.u.u_vigCorr, p.vigCorr || 0);
     gl.uniform1f(this.u.u_distort, p.distort || 0);
+    gl.uniform1f(this.u.u_levelFit, p.levelFit ? 1 : 0);
     gl.uniform1f(this.u.u_rot, p.rot || 0);
     gl.uniform1f(this.u.u_flipH, p.flipH || 0);
     gl.uniform1f(this.u.u_flipV, p.flipV || 0);
@@ -824,6 +830,10 @@ function warpPoint(u, v, p, aspect) {
   let py = v - 0.5;
   if (p.flipH) px = -px;
   if (p.flipV) py = -py;
+  if(p.levelFit) {
+    const a=(p.rot||0)*Math.PI/180,cs=Math.abs(Math.cos(a)),sn=Math.abs(Math.sin(a));
+    const zoom=Math.max(1,cs+sn/aspect,cs+sn*aspect);px/=zoom;py/=zoom;
+  }
   let ax = px * aspect;
   let ay = py;
   const a = (p.rot || 0) * Math.PI / 180;

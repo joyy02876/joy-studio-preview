@@ -2493,3 +2493,27 @@ body.cine .topbar, body.cine .hintbar { display: none; }
 .similar-results { max-height:50vh; overflow:auto; }
 .similar-group h4 { margin:.7rem 0 .3rem; }
 .mask-options{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+.horizon-control{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--fg)}
+.horizon-control input{width:110px;accent-color:var(--accent)}
+.horizon-control output{min-width:42px;font-variant-numeric:tabular-nums}
+#horizon-guide{cursor:crosshair}
+.companion{position:fixed;right:20px;bottom:18px;z-index:90;display:flex;flex-direction:column;align-items:flex-end;gap:6px;pointer-events:none}
+.companion[hidden],.pet-letter[hidden]{display:none}
+.pet-body,.pet-letter{pointer-events:auto}
+.pet-body{position:relative;width:64px;height:64px;padding:0;border:0;background:transparent;cursor:grab;touch-action:none;filter:drop-shadow(0 4px 5px #0004)}
+.pet-art,.pet-art svg{display:block;width:100%;height:100%}
+.pet-art{animation:pet-bob 3.8s ease-in-out infinite}
+.pet-sleep{display:none;position:absolute;right:-5px;top:0;color:var(--accent);font-weight:700}
+.companion.sleeping .pet-sleep{display:block}
+.companion.sleeping .pet-art{animation:pet-snooze 4s ease-in-out infinite}
+.companion.sleeping .pet-eyes{transform:scaleY(.15);transform-origin:center;transform-box:fill-box}
+.pet-letter{position:relative;max-width:245px;padding:10px 24px 10px 12px;border:1px solid var(--line-strong);border-radius:12px;background:var(--panel);color:var(--fg);box-shadow:var(--shadow-1);font-size:13px}
+.pet-letter p{margin:0}.pet-dismiss{position:absolute;top:3px;right:5px;border:0;background:none;color:var(--dim);cursor:pointer}
+.companion[data-magic="true"] .pet-letter{border-color:#a78ad9;background:linear-gradient(140deg,var(--panel),var(--accent-soft))}
+@keyframes pet-bob{0%,100%{transform:translateY(0) rotate(-2deg)}50%{transform:translateY(-5px) rotate(2deg)}}
+@keyframes pet-snooze{50%{transform:scale(.94)}}
+@media(prefers-reduced-motion:reduce){.pet-art{animation:none!important}}
+.companion:not(.dragged){animation:pet-roam 22s ease-in-out infinite}
+@keyframes pet-roam{0%,100%{transform:translateX(0)}35%{transform:translateX(-18px)}70%{transform:translateX(-7px)}}
+@media(prefers-reduced-motion:reduce){.companion{animation:none!important}}
+[data-theme="creation"] .home-empty-art{background:var(--home-art)!important}

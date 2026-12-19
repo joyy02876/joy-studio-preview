@@ -71,3 +71,11 @@ Run `node tests/local-mask-and-recipes.mjs` for unit checks. `tests/mask-recipe-
 - The current editing canvas uses 8-bit sRGB previews. RAW decoding uses 16-bit output before conversion, but the editor is not a full Lightroom-style non-destructive high-bit-depth RAW pipeline. Original files remain unchanged.
 
 The people model and decoder run locally. The model is loaded on first use. See vendor/THIRD_PARTY.md for component licenses. Browser checks in tests/people-raw-flow.mjs and tests/semantic-raw-browser.mjs require a local test-camera.cr2 fixture served at the app root.
+
+## v63 horizon and personal themes
+
+- Crop → Horizon provides a fine angle slider. Auto level opens a two-point guide and an optional image-based estimate. Fill edges zooms to keep the frame filled. The leveled image is cropped after correction, including during export.
+- Settings → Appearance includes Atelier Warm, Studio Blue and Your Own Creation. Design your theme accepts a description, offers adjustable background and accent hues, and lets you choose a cat or owl. A supported, already available browser on-device language model can assist. A local palette designer handles other browsers.
+- The optional companion can move, sleep and share occasional editing notes. The wizard theme includes an owl. Appearance settings can hide the companion or silence messages. Reduced-motion preferences are respected.
+
+Run `node tests/creation-horizon.mjs` for the detection and palette checks. `tests/creation-browser.mjs` checks the browser interactions with a local server and Chrome debugging endpoint.

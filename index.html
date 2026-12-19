@@ -6,11 +6,11 @@
 <meta name="theme-color" content="#F4F0E8">
 <title>JOY STUDIO — Your photographs. Your workflow.</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2330271F'/%3E%3Ccircle cx='16' cy='16' r='7' fill='none' stroke='%238A674B' stroke-width='3'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="css/style.css?v=62">
-<link rel="stylesheet" href="css/redesign.css?v=62">
-<link rel="stylesheet" href="css/smartsort.css?v=62">
-<link rel="stylesheet" href="css/coach.css?v=62">
-<link rel="stylesheet" href="css/consistency.css?v=62">
+<link rel="stylesheet" href="css/style.css?v=63">
+<link rel="stylesheet" href="css/redesign.css?v=63">
+<link rel="stylesheet" href="css/smartsort.css?v=63">
+<link rel="stylesheet" href="css/coach.css?v=63">
+<link rel="stylesheet" href="css/consistency.css?v=63">
 <script>
 /* Appearance, display mode and canvas background before first paint. Mirrors js/app.js. */
 (function () {
@@ -23,7 +23,8 @@
       } catch (e) { return fallback; }
     };
     var theme = read('joy.theme.v1', 'atelier');
-    if (['atelier', 'studio', 'darkroom'].indexOf(theme) < 0) theme = 'atelier';
+    if(theme==='darkroom') theme='creation';
+    if (['atelier', 'studio', 'creation'].indexOf(theme) < 0) theme = 'atelier';
     var pref = read('joy.mode.v1', 'system');
     if (['light', 'dark', 'system'].indexOf(pref) < 0) pref = 'system';
     var dark = pref === 'dark' || (pref === 'system' && window.matchMedia
@@ -37,7 +38,7 @@
     var bg = {
       atelier: { light: '#F4F0E8', dark: '#17130F' },
       studio: { light: '#EEF1F6', dark: '#0b0c0e' },
-      darkroom: { light: '#EFEAE2', dark: '#121110' },
+      creation: { light: '#EFEAE2', dark: '#121110' },
     }[theme][dark ? 'dark' : 'light'];
     if (meta) meta.setAttribute('content', bg);
   } catch (e) {
@@ -400,6 +401,9 @@
                     <option value="1.7778">YouTube Video 16:9</option>
                   </optgroup>
                 </select>
+                <label class="horizon-control">Horizon <input id="horizon-angle" type="range" min="-45" max="45" step=".1" value="0"><output id="horizon-value">0°</output></label>
+                <button class="tbtn" id="horizon-auto" type="button">Auto level</button>
+                <label class="switch"><span>Fill edges</span><input id="horizon-fill" type="checkbox" checked></label>
                 <button class="tbtn" id="crop-guide" data-i18n-title="crop.guides"><span class="g-word" data-i18n="crop.guides">Guides</span><span class="g-word"> · </span><span id="crop-guide-name">Thirds</span></button>
                 <button class="tbtn" id="crop-reset" data-i18n="crop.reset">Reset</button>
                 <button class="tbtn primary" id="crop-done" data-i18n="crop.done">Done</button>
@@ -601,10 +605,10 @@
           <span class="tc-name" data-i18n="theme.studio">Studio Blue</span>
           <span class="tc-desc" data-i18n="theme.studioDesc">Technical, precise</span>
         </button>
-        <button class="theme-card" data-theme-choice="darkroom">
-          <span class="tp" data-theme="darkroom"><span class="tp-side"></span><span class="tp-main"><i class="tp-bar"></i><span class="tp-grid"><b></b><b></b><b></b><b></b></span></span></span>
-          <span class="tc-name" data-i18n="theme.darkroom">Darkroom</span>
-          <span class="tc-desc" data-i18n="theme.darkroomDesc">Cinematic, focused</span>
+        <button class="theme-card" data-theme-choice="creation">
+          <span class="tp" data-theme="creation"><span class="tp-side"></span><span class="tp-main"><i class="tp-bar"></i><span class="tp-grid"><b></b><b></b><b></b><b></b></span></span></span>
+          <span class="tc-name">Your Own Creation</span>
+          <span class="tc-desc">Design your own world</span>
         </button>
       </div>
       <div class="ob-actions">
@@ -651,6 +655,6 @@
 <div id="toast" role="status" aria-live="polite"></div>
 <div class="ctxmenu" id="ctxmenu" hidden role="menu"></div>
 
-<script type="module" src="js/app.js?v=62"></script>
+<script type="module" src="js/app.js?v=63"></script>
 </body>
 </html>
