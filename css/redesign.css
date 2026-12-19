@@ -2130,3 +2130,26 @@ html.theme-fade body { transition: color .32s var(--ease-out) !important; }
 [data-finish="soft"] :is(.set-group,.theme-designer-card,.subject-mask-image,.pv-modal,.pvm-box,.ob-card,.lib-intro,.home-card,.set-themes .theme-card){border-radius:20px}
 [data-finish="soft"] :is(input:not([type="range"]):not([type="checkbox"]),select,textarea,.modal-box,.ctxmenu,.bar-menu){border-radius:12px}
 [data-finish="soft"] .modal-box{border-radius:22px}
+
+/* Keep the footer controls on one baseline. */
+.panel .dev-dock{align-items:center;gap:6px;min-height:53px}
+.panel .dev-dock .panel-foot{display:block;position:relative;margin-right:auto;padding:0;border:0;overflow:visible;white-space:normal}
+.panel .dev-dock .panel-foot summary{width:30px;height:30px;display:grid;place-items:center;padding:0;border:1px solid var(--line);border-radius:9px;color:var(--dim);cursor:pointer}
+.panel .dev-dock .panel-foot[open]>span{position:absolute;bottom:36px;left:0;width:180px;padding:10px;background:var(--panel);border:1px solid var(--line);border-radius:9px;box-shadow:var(--shadow-1);z-index:12}
+.crop-flips .crop-rot{display:flex;flex-wrap:nowrap;gap:3px;width:100%}
+.crop-flips .crop-rot .tbtn{flex:1;white-space:nowrap;padding:0 4px;font-size:10px}
+.fx-subgroup{border:1px solid var(--line);border-radius:10px;margin:7px 0;background:var(--panel-2);overflow:hidden}
+.fx-subgroup>summary{display:flex;align-items:center;gap:8px;cursor:pointer;padding:10px 11px;font-size:12px;font-weight:650;color:var(--fg);list-style:none}
+.fx-subgroup>summary::-webkit-details-marker{display:none}
+.fx-subgroup>summary:before{content:'›';font-size:17px;line-height:1;color:var(--dim)}
+.fx-subgroup[open]>summary:before{transform:rotate(90deg)}
+.fx-state{margin-left:auto;font-weight:500;color:var(--dim);font-size:10px}
+.fx-subbody{padding:8px 10px 12px;border-top:1px solid var(--line)}
+.fx-actions,.fx-recipes{display:flex;align-items:center;justify-content:space-between;gap:7px;flex-wrap:wrap}
+.fx-actions label{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--dim)}
+.fx-recipes{padding:8px 0}
+.fx-recipes label{display:grid;gap:4px;font-size:11px;color:var(--dim);flex:1}
+.opt-tools{display:grid;gap:8px}
+#sharp-overlay{position:absolute;inset:0;width:100%;height:100%;z-index:3;pointer-events:none;border-radius:3px}
+#sharp-overlay[hidden]{display:none}
+#btn-sharp-mask[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent)}

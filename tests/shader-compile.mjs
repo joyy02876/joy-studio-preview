@@ -143,15 +143,20 @@ const parity = await ev(`(async () => {
     for (let i = 0; i < cpu.length; i++) { if ((i & 3) === 3) continue; const d = Math.abs(gpu[i] - cpu[i]); diff.sum += d; diff.n++; if (d > diff.max) diff.max = d; }
     diff.mean = +(diff.sum / Math.max(1, diff.n)).toFixed(3);
   }
+  const opticsParams={...params,ca:.7,caBlue:-.5,distort:.12,lensZoom:1.04,vigMid:.48,vigFeather:.7,vigCorr:.15};
+  const og=read(mod.Renderer.renderTo(src,opticsParams,256,192)),oc=read(mod.Renderer2D.renderTo(src,opticsParams,256,192));
+  let opticsSum=0;for(let i=0;i<oc.length;i++)if(i%4!==3)opticsSum+=Math.abs(og[i]-oc[i]);
+  const opticsMean=opticsSum/(oc.length*.75);
   const dark = read(mod.Renderer2D.renderTo(src, { ...params, ev: -1.5 }, 64, 64));
   const bright = read(mod.Renderer2D.renderTo(src, { ...params, ev: 1.5 }, 64, 64));
   const luma = (d) => { let s = 0; for (let i = 0; i < d.length; i += 4) s += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]; return s / (d.length / 4); };
-  return { gpuErr, diff, darkLuma: +luma(dark).toFixed(2), brightLuma: +luma(bright).toFixed(2), webgl2: mod.webgl2Available() };
+  return { gpuErr, diff, opticsMean, darkLuma: +luma(dark).toFixed(2), brightLuma: +luma(bright).toFixed(2), webgl2: mod.webgl2Available() };
 })()`);
 ok('GPU render runs (no blank-instead-of-error path)', !parity.gpuErr, parity.gpuErr);
 if (!parity.gpuErr) {
   ok('GPU and CPU pipelines agree (max channel diff ≤ 3)', parity.diff.max <= 3, `max=${parity.diff.max} mean=${parity.diff.mean}`);
 }
+ok('Optics and vignette GPU/CPU parity',parity.opticsMean<2, 'mean='+parity.opticsMean);
 ok('CPU pipeline responds to exposure', parity.brightLuma > parity.darkLuma + 20, `dark=${parity.darkLuma} bright=${parity.brightLuma}`);
 ok('webgl2Available() probe returns true on this machine', parity.webgl2 === true);
 

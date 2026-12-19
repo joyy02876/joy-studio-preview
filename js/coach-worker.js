@@ -1,6 +1,6 @@
 /* JOY STUDIO — AI Photo Coach worker (v59)
    Runs the same pure engine as the main thread, off the UI thread. */
-import { analyzeCoachFrame } from './coach-engine.js?v=68';
+import { analyzeCoachFrame } from './coach-engine.js?v=69';
 
 self.onmessage = (e) => {
   const msg = e.data || {};

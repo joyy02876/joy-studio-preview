@@ -6,11 +6,11 @@
 <meta name="theme-color" content="#F4F0E8">
 <title>JOY STUDIO — Your photographs. Your workflow.</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2330271F'/%3E%3Ccircle cx='16' cy='16' r='7' fill='none' stroke='%238A674B' stroke-width='3'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="css/style.css?v=68">
-<link rel="stylesheet" href="css/redesign.css?v=68">
-<link rel="stylesheet" href="css/smartsort.css?v=68">
-<link rel="stylesheet" href="css/coach.css?v=68">
-<link rel="stylesheet" href="css/consistency.css?v=68">
+<link rel="stylesheet" href="css/style.css?v=69">
+<link rel="stylesheet" href="css/redesign.css?v=69">
+<link rel="stylesheet" href="css/smartsort.css?v=69">
+<link rel="stylesheet" href="css/coach.css?v=69">
+<link rel="stylesheet" href="css/consistency.css?v=69">
 <script>
 /* Appearance, display mode and canvas background before first paint. Mirrors js/app.js. */
 (function () {
@@ -274,6 +274,7 @@
           <div class="stage" id="stage">
             <div class="canvas-wrap" id="canvas-wrap">
               <canvas id="canvas" aria-label="Develop preview"></canvas>
+              <canvas id="sharp-overlay" aria-hidden="true" hidden></canvas>
               <canvas id="clip-overlay" aria-hidden="true" hidden></canvas>
               <div id="clip-legend" hidden><span>● Highlights</span><span>● Shadows</span></div>
               <canvas id="canvas-before" aria-hidden="true" hidden></canvas>
@@ -376,22 +377,21 @@
                 <button class="tbtn primary" id="crop-done" data-i18n="crop.done">Done</button>
               </div>
               <div class="crop-flips">
-                <div class="crop-rot" role="group" aria-label="Rotate image">
-                  <button class="tbtn" id="rot-ccw" type="button" title="Rotate 90° counterclockwise" data-i18n-title="crop.rotCcwTitle" aria-label="Rotate 90° counterclockwise" data-i18n="crop.rotCcw">↺ 90°</button>
-                  <button class="tbtn" id="rot-cw" type="button" title="Rotate 90° clockwise" data-i18n-title="crop.rotCwTitle" aria-label="Rotate 90° clockwise" data-i18n="crop.rotCw">↻ 90°</button>
-                  <button class="tbtn" id="rot-180" type="button" title="Rotate 180°" data-i18n-title="crop.rot180Title" aria-label="Rotate 180°" data-i18n="crop.rot180">180°</button>
-                </div>
+              <div class="crop-rot" role="group" aria-label="Rotate and flip">
+                <button class="tbtn" id="rot-ccw" type="button" title="Rotate 90° counterclockwise" aria-label="Rotate 90° counterclockwise">↺ 90°</button>
+                <button class="tbtn" id="rot-cw" type="button" title="Rotate 90° clockwise" aria-label="Rotate 90° clockwise">↻ 90°</button>
+                <button class="tbtn" id="rot-180" type="button" title="Rotate 180°">180°</button>
                 <button class="tbtn" id="flip-h" type="button" data-i18n="crop.flipH">Flip H</button>
                 <button class="tbtn" id="flip-v" type="button" data-i18n="crop.flipV">Flip V</button>
-                <label class="switch crop-lock"><span data-i18n="crop.lock">Lock aspect</span><input type="checkbox" id="geom-lock" checked></label>
               </div>
+              <label class="switch crop-lock"><span data-i18n="crop.lock">Lock aspect</span><input type="checkbox" id="geom-lock" checked></label>
             </div>
             <div class="dev-dock" id="dev-dock">
+              <details class="panel-foot shortcut-disclosure"><summary aria-label="Editing shortcuts" title="Editing shortcuts">⌨</summary><span>Double-click to reset · <kbd>Shift</kbd> for fine adjustment</span></details>
               <button class="dock-btn" id="btn-reset" type="button" data-i18n="editor.reset" data-i18n-title="editor.resetTitle">Reset</button>
               <button class="dock-btn" id="btn-export-video" type="button" data-i18n="editor.video" data-i18n-title="editor.videoTitle">Video</button>
               <button class="dock-btn primary" id="btn-export" type="button" data-i18n="editor.export" data-i18n-title="editor.exportTitle">Export</button>
             </div>
-            <details class="panel-foot shortcut-disclosure"><summary aria-label="Editing shortcuts">⌨</summary><span>Double-click to reset · <kbd>Shift</kbd> for fine adjustment</span></details>
           </aside>
         </div>
         <div class="dev-empty" id="dev-empty" hidden>
@@ -631,6 +631,6 @@
 <div id="toast" role="status" aria-live="polite"></div>
 <div class="ctxmenu" id="ctxmenu" hidden role="menu"></div>
 
-<script type="module" src="js/app.js?v=68"></script>
+<script type="module" src="js/app.js?v=69"></script>
 </body>
 </html>

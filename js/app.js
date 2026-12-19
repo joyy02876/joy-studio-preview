@@ -1,40 +1,41 @@
+import {estimateCA,sharpeningMask} from './optics-tools.js?v=69';
 let clippingOn=false;
-import {colorStats,matchAdjustments,luminanceMask,clippingPixels,hueBand} from './photo-tools.js?v=68';
-import {estimateHorizon,centeredFit,drawStraightenPreview} from './horizon.js?v=68';
-import {designThemeWithAssistant,readCreation,saveCreation,applyCreation} from './theme-studio.js?v=68';
-import {initCompanion} from './companion.js?v=68';
+import {colorStats,matchAdjustments,luminanceMask,clippingPixels,hueBand} from './photo-tools.js?v=69';
+import {estimateHorizon,centeredFit,drawStraightenPreview} from './horizon.js?v=69';
+import {designThemeWithAssistant,readCreation,saveCreation,applyCreation} from './theme-studio.js?v=69';
+import {initCompanion} from './companion.js?v=69';
 let companion=null;
 import {decodeRaw} from './raw-decode.js';
-import { segmentPerson, personSelection } from './person-mask.js?v=68';
+import { segmentPerson, personSelection } from './person-mask.js?v=69';
 import { photoHash } from './similar-photos.js';
-import { buildSimilarityGroups } from './smartsort-engine.js?v=68';
+import { buildSimilarityGroups } from './smartsort-engine.js?v=69';
 import { suggestPresets } from './preset-suggestions.js';
-import { MASK_SIZE, selectRegion, suggestSeed, encodeMask, validMask, maskCanvas, paintMask, rotateMask } from './local-mask.js?v=68';
-import { BUILTIN_RECIPES, cleanRecipe, exportDimensions } from './export-recipes.js?v=68';
+import { MASK_SIZE, selectRegion, suggestSeed, encodeMask, validMask, maskCanvas, paintMask, rotateMask } from './local-mask.js?v=69';
+import { BUILTIN_RECIPES, cleanRecipe, exportDimensions } from './export-recipes.js?v=69';
 import { suggestLight } from './auto-light.js';
-import { Renderer, Renderer2D, webgl2Available, shaderExcerpt } from './gl.js?v=68';
-import { createSlider } from './sliders.js?v=68';
-import { parsePresetXmp, buildPresetXmp, ratingXmp, HSL_CHANNELS } from './xmp.js?v=68';
-import { t, getLang, setLang, applyI18n } from './i18n.js?v=68';
+import { Renderer, Renderer2D, webgl2Available, shaderExcerpt } from './gl.js?v=69';
+import { createSlider } from './sliders.js?v=69';
+import { parsePresetXmp, buildPresetXmp, ratingXmp, HSL_CHANNELS } from './xmp.js?v=69';
+import { t, getLang, setLang, applyI18n } from './i18n.js?v=69';
 const tN = (key, n, vars = {}) => t(n === 1 ? `${key}One` : key, { n, ...vars });
 import {
   listLocal, getLocal, putLocal, importFile, failedImportRecord, isSupported, canUseFs, listFolders, putFolder, removeFolderLocal,
   getCachedThumb, putCachedThumb, clearPhotos, clearThumbs, listDirectory, walkProject, findSidecar,
   ensurePermission, permissionState, verifyCopy, storageEstimate, removeLocal,
-} from './library.js?v=68';
-import { createWheel } from './wheels.js?v=68';
-import { CloudAccount } from './account.js?v=68';
-import { initSmartSort, openSmart, closeSmart, isSmartOpen, rerenderSmartSort } from './smartsort.js?v=68';
-import * as adaptive from './adaptive.js?v=68';
+} from './library.js?v=69';
+import { createWheel } from './wheels.js?v=69';
+import { CloudAccount } from './account.js?v=69';
+import { initSmartSort, openSmart, closeSmart, isSmartOpen, rerenderSmartSort } from './smartsort.js?v=69';
+import * as adaptive from './adaptive.js?v=69';
 import {
   initPhotoCoach, onPhotoChange, onLeaveEdit, openCoach, closeCoach, toggleCoach, isCoachOpen,
   getCoachCounts, rerenderCoach, guidancePaneHTML, bindGuidancePane, stopCoachPreview,
-} from './coach.js?v=68';
-import { mergeCoachFields } from './coach-engine.js?v=68';
-import { initConsistency, openConsistency, getConsistencySnapshot } from './consistency.js?v=68';
-import { mergeConsistencyFields } from './consistency-engine.js?v=68';
-import { PROFILE_LEGACY, PROFILE_STUDIO, PROFILE_PREF_KEY, normalizeProfile, profileFor } from './colour-profile.js?v=68';
-import * as rawdiag from './rawdiag.js?v=68';
+} from './coach.js?v=69';
+import { mergeCoachFields } from './coach-engine.js?v=69';
+import { initConsistency, openConsistency, getConsistencySnapshot } from './consistency.js?v=69';
+import { mergeConsistencyFields } from './consistency-engine.js?v=69';
+import { PROFILE_LEGACY, PROFILE_STUDIO, PROFILE_PREF_KEY, normalizeProfile, profileFor } from './colour-profile.js?v=69';
+import * as rawdiag from './rawdiag.js?v=69';
 
 const HSL_KEYS = HSL_CHANNELS.map(([key]) => key);
 const GRADES = ['shadows', 'midtones', 'highlights', 'global'];
@@ -45,14 +46,14 @@ const EFFECT_KEYS = [
   'halation', 'halationRadius', 'halationThreshold', 'halationHue',
   'motion', 'motionAngle', 'motionLength',
   'streak', 'streakAngle', 'streakLength',
-  'texture', 'clarity', 'dehaze',
+  'texture', 'clarity', 'dehaze', 'vigMid', 'vigFeather',
 ];
 const DETAIL_KEYS = [
   'sharpAmount', 'sharpRadius', 'sharpDetail', 'sharpMask',
   'nrLuma', 'nrLumaDetail', 'nrLumaContrast',
   'nrColor', 'nrColorDetail', 'nrColorSmooth',
 ];
-const OPTICS_KEYS = ['ca', 'vigCorr'];
+const OPTICS_KEYS = ['ca', 'caBlue', 'vigCorr', 'lensStrength'];
 const GEOMETRY_KEYS = ['rotate', 'orientation', 'perspV', 'perspH', 'distortion'];
 const LENS_PROFILES = [
   { name: 'Canon 24-70mm f/2.8 class', re: /canon.*(rf|ef).*24-70|24-70mm.*(canon|usm)/i, distort: 0.11, vig: 0.24 },
@@ -219,11 +220,11 @@ function newEdit() {
     halation: 0, halationRadius: 30, halationThreshold: 65, halationHue: 22,
     motion: 0, motionAngle: 0, motionLength: 20,
     streak: 0, streakAngle: 0, streakLength: 40,
-    texture: 0, clarity: 0, dehaze: 0,
+    texture: 0, clarity: 0, dehaze: 0, vigMid:35, vigFeather:100,
     sharpAmount: 0, sharpRadius: 1, sharpDetail: 25, sharpMask: 0,
     nrLuma: 0, nrLumaDetail: 50, nrLumaContrast: 0,
     nrColor: 0, nrColorDetail: 50, nrColorSmooth: 50,
-    ca: 0, vigCorr: 0,
+    ca: 0, caBlue:0, vigCorr: 0, lensStrength:100,
     rotate: 0, levelFit: false, perspV: 0, perspH: 0, distortion: 0,
     flipH: false, flipV: false, orientation: 0, lensCorr: false,
     wbMode: 'shot', profile: PROFILE_LEGACY,
@@ -235,7 +236,7 @@ function newEdit() {
 const FULL_CROP = { x: 0, y: 0, w: 1, h: 1 };
 
 const EDIT_RANGES = {
-  exposure: [-2, 2], rotate: [-45, 45], orientation: [0, 3],
+  vigMid:[0,95], vigFeather:[1,100], lensStrength:[0,150], exposure: [-2, 2], rotate: [-45, 45], orientation: [0, 3],
   sharpRadius: [0, 10], glowRadius: [0, 100], bloomRadius: [0, 100],
   diffusionRadius: [0, 100], halationRadius: [0, 100],
   motionAngle: [0, 360], streakAngle: [0, 360], halationHue: [0, 360],
@@ -279,10 +280,12 @@ const SLIDERS = [
   { group: 'color', key: 'saturation' },
   { group: 'effects', key: 'vignette' },
   { group: 'effects', key: 'grain' },
+  { group: 'effects', key: 'texture' },
+  { group: 'effects', key: 'clarity' },
+  { group: 'effects', key: 'dehaze' },
+  { group: 'effects', key: 'vigMid', min:0, max:95, def:35 },
+  { group: 'effects', key: 'vigFeather', min:1, max:100, def:100 },
 
-  { group: 'creative', section: 'fx.look', key: 'texture' },
-  { group: 'creative', section: 'fx.look', key: 'clarity' },
-  { group: 'creative', section: 'fx.look', key: 'dehaze' },
   { group: 'creative', section: 'fx.glow', key: 'glow' },
   { group: 'creative', section: 'fx.glow', key: 'glowRadius', min: 0, max: 100, def: 30, format: (v) => String(v) },
   { group: 'creative', section: 'fx.glow', key: 'glowThreshold', min: 0, max: 100, def: 60 },
@@ -316,8 +319,6 @@ const SLIDERS = [
   { group: 'detail', section: 'fx.nr', key: 'nrColorDetail', min: 0, max: 100, def: 50 },
   { group: 'detail', section: 'fx.nr', key: 'nrColorSmooth', min: 0, max: 100, def: 50 },
 
-  { group: 'geometry', section: 'fx.geom', key: 'rotate', min: -45, max: 45, step: 0.1,
-    format: (v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}°` },
   { group: 'geometry', section: 'fx.geom', key: 'perspV' },
   { group: 'geometry', section: 'fx.geom', key: 'perspH' },
   { group: 'geometry', section: 'fx.geom', key: 'distortion' },
@@ -1027,6 +1028,9 @@ function saveSoon() {
 function normalizeEdit(raw = {}) {
   const e = newEdit();
   for (const k of NUMERIC_KEYS) if (Number.isFinite(raw[k])) e[k] = raw[k];
+  if(!Number.isFinite(raw.caBlue)&&Number.isFinite(raw.ca)){
+    e.ca=raw.ca*(.0025/.012);e.caBlue=-e.ca;
+  }
   clampEdit(e);
   e.levelFit = !!raw.levelFit;
   e.bw = !!raw.bw;
@@ -1138,12 +1142,10 @@ function lensCorrectionFor(photo) {
 }
 
 function lensStatusText(edit, photo) {
-  if (!edit?.lensCorr) return t('optics.statusOff');
-  const profile = lensProfileFor(photo);
-  const ident = photo?.lens || photo?.camera || '';
-  if (profile) return t('optics.statusMatched', { profile: profile.name, lens: ident });
-  if (ident) return t('optics.statusGeneric', { lens: ident });
-  return t('optics.statusNoMeta');
+  if(!edit?.lensCorr)return 'Lens correction off.';
+  const profile=lensProfileFor(photo),strength=Math.round(edit.lensStrength??100);
+  if(profile)return `Estimated ${profile.name} · ${strength}% strength.`;
+  return `Generic estimated profile · ${strength}% strength. Adjust to suit the image.`;
 }
 
 function toGL(edit, photo = null) {
@@ -1162,7 +1164,7 @@ function toGL(edit, photo = null) {
     tint: e.tint / 100,
     vibrance: e.vibrance / 100,
     saturation: e.saturation / 100,
-    vignette: e.vignette / 100,
+    vignette: e.vignette / 100, vigMid:e.vigMid/100, vigFeather:e.vigFeather/100,
     grain: e.grain / 100,
     bw: !!e.bw,
     glow: e.glow / 100,
@@ -1199,14 +1201,15 @@ function toGL(edit, photo = null) {
     nrC: e.nrColor / 100,
     nrCDetail: e.nrColorDetail / 100,
     nrCSmooth: e.nrColorSmooth / 100,
-    ca: e.ca / 100,
+    ca: e.ca / 100, caBlue:e.caBlue/100,
     profile59: e.profile === PROFILE_STUDIO,
     rawTone: p?.previewFrom === 'libraw',
-    vigCorr: clamp(e.vigCorr / 100 + (lens ? lens.vig : 0), -1, 1),
+    vigCorr: clamp(e.vigCorr / 100 + (lens ? lens.vig*e.lensStrength/100 : 0), -1, 1),
+    lensZoom:lens?1+Math.max(0,e.distortion/100+lens.distort*e.lensStrength/100)*.3:1,
     rot: e.levelFit?0:e.rotate, levelFit:false,
     perspV: e.perspV / 100,
     perspH: e.perspH / 100,
-    distort: clamp(e.distortion / 100 + (lens ? lens.distort : 0), -1.5, 1.5),
+    distort: clamp(e.distortion / 100 + (lens ? lens.distort*e.lensStrength/100 : 0), -1.5, 1.5),
     flipH: e.flipH ? 1 : 0,
     flipV: e.flipV ? 1 : 0,
     curveLut: compositeCurveLut(e.curves),
@@ -1591,6 +1594,7 @@ function draw() {
   renderer.setBypass(holdingOriginal);
   renderer.render();
   updateClippingOverlay();
+  updateSharpOverlay();
   updateMaskPreview(src, edit);
   syncDevTools();
   if (holdingOriginal) return;
@@ -7191,47 +7195,126 @@ function syncOpticsStatus(edit = state.current ? ensureEdit(state.current) : new
 }
 
 function buildOpticsGroup(hosts) {
-  const g = makePanelGroup('optics', t('panel.groups.optics'));
-  g.body.innerHTML = `<label class="opt-row" for="opt-remove-ca">
-      <span class="opt-tx"><b>${esc(t('optics.removeCa'))}</b><small>${esc(t('optics.removeCaHint'))}</small></span>
-      <input type="checkbox" id="opt-remove-ca">
-    </label>
-    <label class="opt-row" for="opt-lens-corr">
-      <span class="opt-tx"><b>${esc(t('optics.lensCorr'))}</b><small>${esc(t('optics.lensCorrHint'))}</small></span>
-      <input type="checkbox" id="opt-lens-corr">
-    </label>
-    <p class="fx-note opt-status" id="opt-lens-status"></p>
-    <p class="fx-note">${esc(t('optics.note'))}</p>`;
-  els.panelScroll.append(g.el);
-  hosts.optics = g.body;
-  optRemoveCa = g.body.querySelector('#opt-remove-ca');
-  optLensCorr = g.body.querySelector('#opt-lens-corr');
-  optRemoveCa.addEventListener('change', () => {
-    if (!state.current) return;
-    const id = state.current;
-    const before = cloneEdit(ensureEdit(id));
-    ensureEdit(id).ca = optRemoveCa.checked ? 100 : 0;
-    commitHistory(id, 'hist.optics', before);
-    scheduleRender();
-    saveSoon();
-    syncOpticsStatus();
-  });
-  optLensCorr.addEventListener('change', () => {
-    if (!state.current) return;
-    const id = state.current;
-    const before = cloneEdit(ensureEdit(id));
-    ensureEdit(id).lensCorr = optLensCorr.checked;
-    commitHistory(id, 'hist.optics', before);
-    scheduleRender();
-    saveSoon();
-    syncOpticsStatus();
-  });
+  const g=makePanelGroup('optics',t('panel.groups.optics'));
+  g.body.innerHTML=`<div class="opt-tools">
+    <button class="tbtn" id="opt-auto-ca" type="button">Analyze chromatic aberration</button>
+    <p class="fx-note" id="opt-ca-status" role="status">Analyze neutral edges or adjust the channels manually.</p>
+    <label class="opt-row" for="opt-lens-corr"><span class="opt-tx"><b>${esc(t('optics.lensCorr'))}</b>
+      <small>Apply an estimated lens profile using available metadata.</small></span>
+      <input type="checkbox" id="opt-lens-corr"></label>
+    <p class="fx-note opt-status" id="opt-lens-status"></p></div>`;
+  els.panelScroll.append(g.el);hosts.optics=g.body;
+  optRemoveCa=null;optLensCorr=g.body.querySelector('#opt-lens-corr');
+  const update=(key,value)=>{
+    if(!state.current)return;
+    ensureEdit(state.current)[key]=value;scheduleRender();saveSoon();scheduleHistory(state.current,'hist.optics');syncOpticsStatus();
+  };
+  const add=(key,label,min,max,def)=>{
+    const node=createSlider({key,label,min,max,def,step:1,onInput:v=>update(key,v)});
+    sliderEls.set(key,node);g.body.append(node);
+  };
+  add('ca','Red channel alignment',-100,100,0);
+  add('caBlue','Blue channel alignment',-100,100,0);
+  add('lensStrength','Lens profile strength',0,150,100);
+  add('vigCorr','Manual vignette correction',-100,100,0);
+  g.body.querySelector('#opt-auto-ca').onclick=()=>{
+    if(!state.current)return;
+    const src=wbSampleCanvas(),status=$('#opt-ca-status');if(!src)return;
+    try {
+      const k=Math.min(1,480/Math.max(src.width,src.height)),w=Math.max(16,Math.round(src.width*k)),h=Math.max(16,Math.round(src.height*k));
+      const data=toolPixels(src,w,h).data,result=estimateCA(data,w,h);
+      if(!result||result.confidence<.04||(!result.ca&&!result.caBlue)){
+        status.textContent='No reliable radial color fringe found. Adjust the channels manually if needed.';return;
+      }
+      const ed=ensureEdit(state.current),before=cloneEdit(ed);ed.ca=result.ca;ed.caBlue=result.caBlue;
+      commitHistory(state.current,'hist.optics',before);saveSoon();syncPanel();scheduleRender();
+      status.textContent='Estimated alignment applied. Check high-contrast edges at 100%.';
+    } catch {status.textContent='This preview could not be analyzed.';}
+  };
+  optLensCorr.onchange=()=>{
+    if(!state.current)return;
+    const ed=ensureEdit(state.current),before=cloneEdit(ed);ed.lensCorr=optLensCorr.checked;
+    commitHistory(state.current,'hist.optics',before);saveSoon();scheduleRender();syncOpticsStatus();
+  };
   syncOpticsStatus();
+}
+
+const FX_RECIPES={
+  'Soft daylight':{glow:18,glowRadius:45,glowThreshold:65,glowSoftness:65},
+  'Warm film':{halation:28,halationRadius:38,halationThreshold:62,halationHue:24,glow:10,glowRadius:30},
+  'Bright bloom':{bloom:26,bloomRadius:40,bloomThreshold:70,diffusion:8},
+  'Night streaks':{streak:24,streakAngle:0,streakLength:55,halation:12,halationHue:30},
+};
+const fxSubControls=[],fxMemory=new Map();
+let sharpMaskOn=false;
+function syncFxSubControls() {
+  const ed=state.current?ensureEdit(state.current):null;
+  for(const c of fxSubControls) {
+    c.toggle.checked=!!ed&&ed[c.amount]!==0;
+    c.flag.textContent=c.toggle.checked?'Active':'Off';
+  }
+}
+function addFxSubgroup(host,section,specs,label) {
+  const details=document.createElement('details');details.className='fx-subgroup';
+  details.dataset.section=section;
+  details.innerHTML=`<summary><span>${esc(label)}</span><small class="fx-state">Off</small></summary>
+    <div class="fx-subbody"><div class="fx-actions"><label><input type="checkbox"> Enable</label>
+    <button class="mini fx-reset" type="button">Reset</button></div><div class="fx-sliders"></div></div>`;
+  host.append(details);
+  details.addEventListener('toggle',()=>{
+    if(details.open)for(const other of host.querySelectorAll(':scope > .fx-subgroup'))if(other!==details)other.open=false;
+  });
+  const toggle=details.querySelector('input'),flag=details.querySelector('.fx-state'),amount=specs[0].key;
+  fxSubControls.push({toggle,flag,amount});
+  const keys=specs.map(s=>s.key);
+  toggle.onchange=()=>{
+    if(!state.current)return;
+    const ed=ensureEdit(state.current),before=cloneEdit(ed),key=state.current+':'+section;
+    if(toggle.checked)ed[amount]=fxMemory.get(key)||25;
+    else {if(ed[amount])fxMemory.set(key,ed[amount]);ed[amount]=0;}
+    commitHistory(state.current,'hist.effects',before);saveSoon();syncPanel();scheduleRender();
+  };
+  details.querySelector('.fx-reset').onclick=()=>{
+    if(!state.current)return;
+    const ed=ensureEdit(state.current),before=cloneEdit(ed);
+    for(const k of keys)ed[k]=DEFAULTS[k];
+    commitHistory(state.current,'hist.effects',before);saveSoon();syncPanel();scheduleRender();
+  };
+  return details.querySelector('.fx-sliders');
+}
+function addCreativeRecipes(host) {
+  const box=document.createElement('div');box.className='fx-recipes';
+  box.innerHTML=`<label>Effect recipe <select id="fx-recipe"><option value="">Choose a look</option>
+    ${Object.keys(FX_RECIPES).map(n=>`<option>${esc(n)}</option>`).join('')}</select></label>
+    <button class="tbtn" id="fx-recipe-apply" disabled>Apply recipe</button>`;
+  host.append(box);
+  const select=box.querySelector('select'),apply=box.querySelector('button');
+  select.onchange=()=>apply.disabled=!FX_RECIPES[select.value];
+  apply.onclick=()=>{
+    if(!state.current||!FX_RECIPES[select.value])return;
+    const ed=ensureEdit(state.current),before=cloneEdit(ed);
+    for(const spec of SLIDERS.filter(s=>s.group==='creative'))ed[spec.key]=DEFAULTS[spec.key];
+    Object.assign(ed,FX_RECIPES[select.value]);commitHistory(state.current,'hist.effects',before);
+    saveSoon();syncPanel();scheduleRender();toast('Creative effect recipe applied.');
+  };
+}
+function updateSharpOverlay() {
+  const out=$('#sharp-overlay'),src=els.canvas;if(!out)return;
+  out.hidden=!sharpMaskOn||state.compare||state.cropMode||holdingOriginal||!src.width||!src.height;
+  if(out.hidden)return;
+  try {
+    const k=Math.min(1,512/Math.max(src.width,src.height)),w=Math.max(1,Math.round(src.width*k)),h=Math.max(1,Math.round(src.height*k));
+    const {data}=toolPixels(src,w,h);out.width=w;out.height=h;
+    const ed=ensureEdit(state.current),rad=Math.max(1.25,src.height*.0009*(.5+ed.sharpRadius*.35));
+    const ctx=out.getContext('2d'),im=ctx.createImageData(w,h);
+    im.data.set(sharpeningMask(data,w,h,Math.max(.5,rad*k),ed.sharpMask/100));ctx.putImageData(im,0,0);
+  } catch {out.hidden=true;}
 }
 
 let developCropTools=null;
 function buildPanel() {
   developCropTools ||= $('#crop-tools');
+  fxSubControls.length=0;
   closePresetMenu();
   gradeWheel?.destroy();
   gradeWheel = null;
@@ -7407,7 +7490,7 @@ function buildPanel() {
     openPresetMenu(row.dataset.id, row.querySelector('.pmore'));
   });
 
-  const hosts = {};
+  const hosts = {geometry:geometry.body};
   const panelFor = (key) => {
     if (!hosts[key]) {
       const g = makePanelGroup(key, t(`panel.groups.${key}`));
@@ -7439,18 +7522,25 @@ function buildPanel() {
   buildGrading();
   panelFor('effects');
 
-  const sectionOf = new Map();
+  const sectionOf = new Map(),subHosts=new Map();
+  let recipesAdded=false;
   for (const spec of SLIDERS) {
     if (spec.group === 'geometry' && !hosts.optics) buildOpticsGroup(hosts);
-    const host = panelFor(spec.group);
-    if (spec.section && sectionOf.get(spec.group) !== spec.section) {
-      sectionOf.set(spec.group, spec.section);
-      const head = document.createElement('div');
-      head.className = 'fx-head';
-      const title = document.createElement('span');
-      title.textContent = t(spec.section);
-      head.append(title);
-      host.append(head);
+    let host = panelFor(spec.group);
+    if(spec.group==='creative'&&!recipesAdded){addCreativeRecipes(host);recipesAdded=true;}
+    if(spec.group==='creative'||spec.group==='detail') {
+      const section=spec.group==='detail'?(spec.key.startsWith('sharp')?'sharp':spec.key.startsWith('nrLuma')?'nrLuma':'nrColor'):spec.section;
+      const groupKey=spec.group+':'+section;
+      if(!subHosts.has(groupKey)) {
+        const members=SLIDERS.filter(s=>s.group===spec.group&&(spec.group==='creative'?s.section===section:
+          section==='sharp'?s.key.startsWith('sharp'):section==='nrLuma'?s.key.startsWith('nrLuma'):s.key.startsWith('nrColor')));
+        const label=spec.group==='creative'?t(section):section==='sharp'?'Sharpening':section==='nrLuma'?'Luminance noise reduction':'Colour noise reduction';
+        subHosts.set(groupKey,addFxSubgroup(host,groupKey,members,label));
+      }
+      host=subHosts.get(groupKey);
+    } else if(spec.section && sectionOf.get(spec.group)!==spec.section && spec.group!=='geometry') {
+      sectionOf.set(spec.group,spec.section);
+      const head=document.createElement('div');head.className='fx-head';head.textContent=t(spec.section);host.append(head);
     }
     const el = createSlider({
       ...spec,
@@ -7470,6 +7560,7 @@ function buildPanel() {
         saveSoon();
         scheduleHistory(state.current, `slider.${spec.key}`);
         adaptive.noteSlider(spec.key);
+        if(spec.group==='creative'||spec.group==='detail')syncFxSubControls();
       },
     });
     if (spec.key === 'temp') el.classList.add('wb-grad', 'wb-temp');
@@ -7502,6 +7593,10 @@ function buildPanel() {
     zoomBtn.textContent = t('detail.preview100');
     zoomBtn.addEventListener('click', () => setZoom100(!state.zoom100));
     hosts.detail.prepend(zoomBtn);
+    const maskPreview=document.createElement('button');maskPreview.className='tbtn';maskPreview.id='btn-sharp-mask';
+    maskPreview.textContent='Preview sharpening mask';maskPreview.title='White areas receive sharpening. The preview is approximate.';maskPreview.setAttribute('aria-pressed',String(sharpMaskOn));
+    maskPreview.onclick=()=>{sharpMaskOn=!sharpMaskOn;maskPreview.setAttribute('aria-pressed',String(sharpMaskOn));scheduleRender();};
+    hosts.detail.prepend(maskPreview);
   }
   if (hosts.creative) {
     const note = document.createElement('p');
@@ -7557,6 +7652,7 @@ function syncPanel() {
   if (els.rotCcw) { els.rotCcw.classList.toggle('on', ori === 3); els.rotCcw.setAttribute('aria-pressed', String(ori === 3)); }
   if (els.rotCw) { els.rotCw.classList.toggle('on', ori === 1); els.rotCw.setAttribute('aria-pressed', String(ori === 1)); }
   if (els.rot180) { els.rot180.classList.toggle('on', ori === 2); els.rot180.setAttribute('aria-pressed', String(ori === 2)); }
+  syncFxSubControls();
   if (optRemoveCa) optRemoveCa.checked = edit.ca > 0;
   if (optLensCorr) optLensCorr.checked = !!edit.lensCorr;
   syncOpticsStatus(edit);

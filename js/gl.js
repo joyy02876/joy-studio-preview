@@ -35,7 +35,7 @@ uniform float u_streak, u_streakAngle, u_streakLength;
 uniform float u_texture, u_clarity, u_dehaze;
 uniform float u_sharp, u_sharpRadius, u_sharpDetail, u_sharpMask;
 uniform float u_nrL, u_nrLDetail, u_nrLContrast, u_nrC, u_nrCDetail, u_nrCSmooth;
-uniform float u_ca, u_vigCorr, u_distort;
+uniform float u_ca, u_caBlue, u_vigCorr, u_distort, u_vigMid, u_vigFeather, u_lensZoom;
 uniform float u_levelFit, u_rot, u_flipH, u_flipV, u_perspV, u_perspH;
 
 /* Array constructors such as float[4](a,b,c,d) crash the GLSL compiler on a
@@ -177,7 +177,7 @@ vec3 applyCurve(vec3 c) {
 
 /* ---- crop-free geometry (rotation / flips / perspective / distortion) ---- */
 vec2 warpUV(vec2 uv) {
-  vec2 p = uv - 0.5;
+  vec2 p = (uv - 0.5) / max(1.0, u_lensZoom);
   if (u_flipH > 0.5) p.x = -p.x;
   if (u_flipV > 0.5) p.y = -p.y;
   float asp = u_res.x / max(u_res.y, 1.0);
@@ -247,11 +247,10 @@ void main() {
   vec2 uv = warpUV(v_uv);
   bool inside = uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0;
   vec3 c0 = inside ? tapUV(uv) : vec3(0.0);
-  if (inside && u_ca > 0.001) {
+  if (inside && (abs(u_ca) > 0.001 || abs(u_caBlue) > 0.001)) {
     vec2 d = uv - 0.5;
-    float k = u_ca * 0.0025;
-    c0.r = tapUV(clamp(0.5 + d * (1.0 - k), vec2(0.0005), vec2(0.9995))).r;
-    c0.b = tapUV(clamp(0.5 + d * (1.0 + k), vec2(0.0005), vec2(0.9995))).b;
+    c0.r = tapUV(0.5 + d * (1.0 - u_ca * 0.012)).r;
+    c0.b = tapUV(0.5 + d * (1.0 - u_caBlue * 0.012)).b;
   }
   vec3 c = c0;
 
@@ -389,7 +388,9 @@ void main() {
   vec2 d = v_uv - 0.5;
   d.x *= u_res.x / u_res.y;
   float dist = length(d) / 0.7071;
-  c *= 1.0 - u_vignette * smoothstep(0.35, 1.0, dist) * 0.9;
+  float vm = clamp(u_vigMid, 0.0, 0.95);
+  float ve = max(vm + 0.01, mix(vm, 1.0, u_vigFeather));
+  c *= 1.0 - u_vignette * smoothstep(vm, ve, dist) * 0.9;
   c *= 1.0 + u_vigCorr * smoothstep(0.25, 1.0, dist) * 0.6;
 
   if (u_grain > 0.001) {
@@ -413,7 +414,7 @@ const UNIFORMS = [
   'u_texture', 'u_clarity', 'u_dehaze',
   'u_sharp', 'u_sharpRadius', 'u_sharpDetail', 'u_sharpMask',
   'u_nrL', 'u_nrLDetail', 'u_nrLContrast', 'u_nrC', 'u_nrCDetail', 'u_nrCSmooth',
-  'u_ca', 'u_vigCorr', 'u_distort',
+  'u_ca', 'u_caBlue', 'u_vigMid', 'u_vigFeather', 'u_lensZoom', 'u_vigCorr', 'u_distort',
   'u_levelFit', 'u_rot', 'u_flipH', 'u_flipV', 'u_perspV', 'u_perspH',
 ];
 
@@ -658,6 +659,10 @@ export class Renderer {
     gl.uniform1f(this.u.u_nrCDetail, p.nrCDetail ?? 0.5);
     gl.uniform1f(this.u.u_nrCSmooth, p.nrCSmooth ?? 0.5);
     gl.uniform1f(this.u.u_ca, p.ca || 0);
+    gl.uniform1f(this.u.u_caBlue, p.caBlue || 0);
+    gl.uniform1f(this.u.u_vigMid, p.vigMid ?? .35);
+    gl.uniform1f(this.u.u_vigFeather, p.vigFeather ?? 1);
+    gl.uniform1f(this.u.u_lensZoom, p.lensZoom || 1);
     gl.uniform1f(this.u.u_vigCorr, p.vigCorr || 0);
     gl.uniform1f(this.u.u_distort, p.distort || 0);
     gl.uniform1f(this.u.u_levelFit, p.levelFit ? 1 : 0);
@@ -826,8 +831,8 @@ function sampleSrc(src, w, h, u, v, out) {
 }
 
 function warpPoint(u, v, p, aspect) {
-  let px = u - 0.5;
-  let py = v - 0.5;
+  let px = (u - 0.5)/(p.lensZoom || 1);
+  let py = (v - 0.5)/(p.lensZoom || 1);
   if (p.flipH) px = -px;
   if (p.flipV) py = -py;
   if(p.levelFit) {
@@ -871,10 +876,10 @@ function applyPipeline(data, width, height, p, bypass, lut, y0 = 0, y1 = height)
   const gradeBalance = p.gradeBalance || 0;
   const evGain = Math.pow(2, ev);
   const ca = p.ca || 0;
-  const geometry = !bypass && !!(p.rot || p.flipH || p.flipV || p.perspV || p.perspH || p.distort);
+  const geometry = !bypass && !!(p.rot || p.flipH || p.flipV || p.perspV || p.perspH || p.distort || p.lensZoom > 1);
   const fxOn = !!(p.glow || p.bloom || p.diffusion || p.halation || p.texture || p.clarity ||
     p.dehaze || p.motion || p.streak || p.sharp || p.nrL || p.nrC);
-  const sampling = !bypass && (geometry || ca > 0 || fxOn);
+  const sampling = !bypass && (geometry || Math.abs(ca) > 0 || Math.abs(p.caBlue || 0) > 0 || fxOn);
   const src = sampling ? data.slice() : data;
   const out = sampling ? new Uint8ClampedArray(data.length) : data;
   const aspect = width / Math.max(height, 1);
@@ -908,13 +913,10 @@ function applyPipeline(data, width, height, p, bypass, lut, y0 = 0, y1 = height)
       } else {
         br = src[i] / 255; bg = src[i + 1] / 255; bb = src[i + 2] / 255;
       }
-      if (!bypass && ca > 0 && (su >= 0 && su <= 1 && sv >= 0 && sv <= 1)) {
-        const kk = ca * 0.0025;
-        const dx = su - 0.5, dy = sv - 0.5;
-        sampleSrc(src, width, height, 0.5 + dx * (1 - kk), 0.5 + dy * (1 - kk), base);
-        br = base[0];
-        sampleSrc(src, width, height, 0.5 + dx * (1 + kk), 0.5 + dy * (1 + kk), base);
-        bb = base[2];
+      if (!bypass && (ca || p.caBlue) && su>=0 && su<=1 && sv>=0 && sv<=1) {
+        const dx=su-.5,dy=sv-.5;
+        sampleSrc(src,width,height,.5+dx*(1-ca*.012),.5+dy*(1-ca*.012),base);br=base[0];
+        sampleSrc(src,width,height,.5+dx*(1-(p.caBlue||0)*.012),.5+dy*(1-(p.caBlue||0)*.012),base);bb=base[2];
       }
       let r = br, g = bg, b = bb;
       if (!bypass) {
@@ -1195,7 +1197,8 @@ function applyPipeline(data, width, height, p, bypass, lut, y0 = 0, y1 = height)
         const dy = v - 0.5;
         dx *= width / height;
         const dist = Math.sqrt(dx * dx + dy * dy) / 0.7071;
-        const vig = 1 - vignette * smoothstep(0.35, 1, dist) * 0.9;
+        const vm=Math.min(.95,Math.max(0,p.vigMid??.35)),ve=Math.max(vm+.01,vm+(1-vm)*(p.vigFeather??1));
+        const vig = 1 - vignette * smoothstep(vm, ve, dist) * 0.9;
         r *= vig; g *= vig; b *= vig;
         const vc = 1 + vigCorr * smoothstep(0.25, 1, dist) * 0.6;
         r *= vc; g *= vc; b *= vc;
