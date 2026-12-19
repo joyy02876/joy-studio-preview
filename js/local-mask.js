@@ -66,7 +66,10 @@ export function validMask(m) {
   return { data:m.data, kind:typeof m.kind==='string'?m.kind:'region', orientation:((Math.round(Number(m.orientation)||0)%4)+4)%4,
     exposure:clamp(Number(m.exposure)||0,-2,2),
     contrast:clamp(Number(m.contrast)||0,-100,100), highlights:clamp(Number(m.highlights)||0,-100,100),
-    shadows:clamp(Number(m.shadows)||0,-100,100), saturation:clamp(Number(m.saturation)||0,-100,100),
+    shadows:clamp(Number(m.shadows)||0,-100,100),
+    temp:clamp(Number(m.temp)||0,-100,100),tint:clamp(Number(m.tint)||0,-100,100),
+    texture:clamp(Number(m.texture)||0,-100,100),clarity:clamp(Number(m.clarity)||0,-100,100),
+    dehaze:clamp(Number(m.dehaze)||0,-100,100), saturation:clamp(Number(m.saturation)||0,-100,100),
     invert:!!m.invert, x:clamp(Number(m.x)||0,0,1), y:clamp(Number(m.y)||0,0,1),
     tolerance:clamp(Number(m.tolerance)||30,10,150) };
 }
@@ -126,4 +129,18 @@ export function rotateMask(data,turns) {
     bytes=next;
   }
   return encodeMask(bytes);
+}
+
+export function combineMasks(a,b,operation) {
+  const aa=decodeMask(a.data);
+  let data=b.data;
+  if(a.orientation!==b.orientation) data=rotateMask(data,(a.orientation-b.orientation+4)%4);
+  const bb=decodeMask(data),n=Math.round(Math.sqrt(aa.length));
+  const m=Math.round(Math.sqrt(bb.length)),out=new Uint8Array(aa.length);
+  for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+    const i=y*n+x,j=Math.min(m-1,Math.floor(y*m/n))*m+Math.min(m-1,Math.floor(x*m/n));
+    const v=a.invert?255-aa[i]:aa[i],w=b.invert?255-bb[j]:bb[j];
+    out[i]=operation==='intersect'?Math.round(v*w/255):operation==='subtract'?Math.round(v*(255-w)/255):Math.max(v,w);
+  }
+  return {...a,data:encodeMask(out),invert:false,kind:operation};
 }

@@ -87,3 +87,14 @@ Appearance now offers Atelier Warm, Studio Blue, Amethyst Purple and Your Own Cr
 The small companion can roam, sleep, be dragged or moved with arrow keys. Turn it off or silence its notes in Appearance.
 
 Subject masks include a selection, adjusted and original preview. People selections use confidence-aware edge smoothing. Colour selections start with a narrower tolerance. Clear selection starts a brush mask from scratch. Existing masks retain their orientation when reopened after rotation.
+
+## v70 Develop and RAW update
+
+- Point Color samples hue, saturation and lightness with an adjustable range preview.
+- Local masks support linear and radial gradients, mask combination, and additional local color and detail controls.
+- Develop includes a parametric curve, interactive histogram, vertical alignment guides, targeted fringe reduction, vignette and grain controls, and focus blur with optional person protection.
+- Detail offers edge-aware automatic noise reduction and optional interpolated enlargement for export. These are conventional image-processing tools and do not include an AI denoising or super-resolution model.
+- RAW decoding retains 16-bit samples for the WebGL floating-point texture path. The editor processes those samples in a half-float texture with high-precision shader arithmetic. The 2D compatibility path and normal screen/JPEG output remain 8-bit.
+- PNG 16-bit export uses a floating-point render target where supported and is limited to 16 megapixels. It produces SDR sRGB files. Highlight roll-off is available for tone shaping. Native HDR display/export, camera-specific Adobe profiles, and a full depth-map blur are not available.
+
+Run `node tests/develop-advanced-browser.mjs` with the local server and Chrome debugging endpoint described above. Set `JOY_RAW_FIXTURE` to the absolute path of a supported camera RAW to include decoding verification.

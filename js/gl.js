@@ -1,3 +1,5 @@
+import {rgbHsl,pointWeight} from './develop-tools.js';
+import {halfTexture} from './precision-source.js';
 const VERT = `#version 300 es
 precision highp float;
 precision highp int;
@@ -21,6 +23,11 @@ uniform float u_profile, u_rawTone;
 uniform float u_ev, u_contrast, u_highlights, u_shadows, u_whites, u_blacks;
 uniform float u_temp, u_tint, u_vibrance, u_saturation;
 uniform float u_vignette, u_grain, u_bw;
+uniform vec4 u_point, u_pointEdit, u_focus;
+uniform sampler2D u_focusMask;
+uniform float u_hasFocusMask;
+uniform vec2 u_fringe;
+uniform float u_vigRound,u_vigHighlights,u_grainSize,u_grainRough,u_bokehBoost,u_headroom;
 uniform float u_hslHue[8], u_hslSat[8], u_hslLum[8];
 uniform vec3 u_grade[4];
 uniform float u_gradeBlend, u_gradeBalance;
@@ -145,6 +152,18 @@ void gradeAccum(int i, float w, inout vec3 tint, inout float amt, inout float lu
   lumShift += u_grade[i].z * w;
 }
 
+vec3 applyPoint(vec3 c) {
+  if(u_pointEdit.w<0.5)return c;
+  vec3 h=rgb2hsl(clamp(c,0.0,1.0));
+  float dh=abs(h.x-u_point.x);dh=min(dh,1.0-dh);
+  float d=length(vec3(dh*2.0*max(0.2,min(h.y,u_point.y)),(h.y-u_point.y)*0.35,(h.z-u_point.z)*0.55));
+  float t=clamp(1.0-d/max(0.015,u_point.w*0.55),0.0,1.0);
+  float w=t*t*(3.0-2.0*t);
+  h.x=fract(h.x+u_pointEdit.x*0.12*w);
+  h.y=clamp(h.y+(h.y*0.9+0.1)*u_pointEdit.y*w,0.0,1.0);
+  h.z=clamp(h.z+u_pointEdit.z*0.22*w,0.0,1.0);
+  return hsl2rgb(h);
+}
 vec3 applyGrading(vec3 cin) {
   float l = clamp(luma(cin), 0.0, 1.0);
   float lb = clamp(l + u_gradeBalance * 0.25, 0.0, 1.0);
@@ -169,9 +188,9 @@ vec3 applyGrading(vec3 cin) {
 
 vec3 applyCurve(vec3 c) {
   c = clamp(c, 0.0, 1.0);
-  float r = texture(u_curve, vec2((c.r * 255.0 + 0.5) / 256.0, 0.5)).r;
-  float g = texture(u_curve, vec2((c.g * 255.0 + 0.5) / 256.0, 0.5)).g;
-  float b = texture(u_curve, vec2((c.b * 255.0 + 0.5) / 256.0, 0.5)).b;
+  float r = texture(u_curve, vec2((c.r * 1023.0 + 0.5) / 1024.0, 0.5)).r;
+  float g = texture(u_curve, vec2((c.g * 1023.0 + 0.5) / 1024.0, 0.5)).g;
+  float b = texture(u_curve, vec2((c.b * 1023.0 + 0.5) / 1024.0, 0.5)).b;
   return vec3(r, g, b);
 }
 
@@ -213,6 +232,24 @@ vec3 blurBox(vec2 uv, float radPx) {
   return acc / 25.0;
 }
 
+vec3 diskBlur(vec2 uv,float rad) {
+  vec3 sum=vec3(0.0);float n=0.0;
+  for(int y=-2;y<=2;y++)for(int x=-2;x<=2;x++){
+    if(x*x+y*y>4)continue;
+    sum+=tapUV(uv+vec2(float(x),float(y))*rad*0.5/u_res);n+=1.0;
+  }
+  return sum/n;
+}
+vec3 bilateral(vec2 uv,float rad,float sigma) {
+  vec3 center=tapUV(uv),sum=vec3(0.0);float total=0.0;
+  for(int y=-2;y<=2;y++)for(int x=-2;x<=2;x++){
+    vec3 t=tapUV(uv+vec2(float(x),float(y))*rad*0.5/u_res);
+    float diff=length(t-center);
+    float w=exp(-float(x*x+y*y)*0.22-diff*diff/max(sigma*sigma,0.0001));
+    sum+=t*w;total+=w;
+  }
+  return sum/max(total,0.0001);
+}
 vec3 blurHi(vec2 uv, float radPx, float thr) {
   vec3 acc = vec3(0.0);
   float stepPx = max(radPx, 1.0) * 0.5;
@@ -286,6 +323,11 @@ void main() {
     c = toSrgb(l);
   }
 
+  if(u_headroom>0.001) {
+    float y=max(luma(c),0.0),over=max(y-0.72,0.0);
+    float mapped=min(y,0.72)+0.28*(1.0-exp(-over/0.28));
+    c*=mix(1.0,mapped/max(y,0.000001),u_headroom);
+  }
   if (u_rawTone > 0.5) {
     float y = clamp(luma(c),0.0,1.0);
     float d = u_shadows*0.28*(1.0-smoothstep(0.0,0.55,y))
@@ -310,10 +352,18 @@ void main() {
   c = g + (c - g) * (1.0 + u_saturation);
 
   if (u_bw > 0.5) c = vec3(luma(c));
-  else c = applyMixer(c);
+  else { c = applyMixer(c); c = applyPoint(c); }
   c = applyGrading(c);
   if (u_curveOn > 0.5) c = applyCurve(c);
 
+  if(u_fringe.x+u_fringe.y>0.001) {
+    vec3 h=rgb2hsl(clamp(c,0.0,1.0));
+    float pd=abs(h.x-0.78);pd=min(pd,1.0-pd);
+    float gd=abs(h.x-0.33);gd=min(gd,1.0-gd);
+    float band=u_fringe.x*(1.0-smoothstep(0.025,0.12,pd))+u_fringe.y*(1.0-smoothstep(0.02,0.09,gd));
+    float edge=smoothstep(0.025,0.18,abs(luma(c0)-luma(blurBox(uv,1.5))));
+    h.y*=1.0-clamp(band*edge,0.0,1.0);c=hsl2rgb(h);
+  }
   /* ---- detail ---- */
   if (u_sharp > 0.001) {
     float rad = clamp(max(u_res.y * 0.0009 * (0.5 + u_sharpRadius * 0.35), 1.25), 1.25, 40.0);
@@ -324,7 +374,7 @@ void main() {
   }
   if (u_nrL > 0.001) {
     float rad = clamp(u_res.y * 0.0012 * (0.5 + u_nrLDetail), 0.6, 40.0);
-    vec3 bl = blurBox(uv, rad);
+    vec3 bl = bilateral(uv,rad,mix(0.18,0.045,u_nrLDetail));
     float lc = luma(c);
     float lb = luma(bl);
     float edge = smoothstep(0.05, 0.25, abs(lc - lb)) * (1.0 - u_nrLContrast);
@@ -332,7 +382,7 @@ void main() {
   }
   if (u_nrC > 0.001) {
     float rad = clamp(u_res.y * 0.0016 * (0.5 + u_nrCDetail), 0.8, 60.0);
-    vec3 bl = blurBox(uv, rad);
+    vec3 bl = bilateral(uv,rad,mix(0.32,0.10,u_nrCDetail));
     vec3 chroma2 = (bl - luma(bl)) * (1.0 - u_nrCSmooth * 0.5);
     c = mix(c, vec3(luma(c)) + chroma2, u_nrC * 0.65);
   }
@@ -385,16 +435,28 @@ void main() {
     c += sb * u_streak * 1.6;
   }
 
+  if(u_focus.w>0.001) {
+    vec2 center=vec2(u_focus.x,1.0-u_focus.y);
+    float d=length(v_uv-center);
+    float weight=smoothstep(u_focus.z*0.65,u_focus.z+0.22,d)*u_focus.w;
+    if(u_hasFocusMask>0.5)weight=u_focus.w*(1.0-texture(u_focusMask,v_uv).a);
+    vec3 bl=diskBlur(uv,max(1.0,u_res.y*0.012*u_focus.w));
+    c+= (bl-c0)*weight;
+    c+=max(bl-vec3(0.72),0.0)*u_bokehBoost*weight*0.45;
+  }
   vec2 d = v_uv - 0.5;
-  d.x *= u_res.x / u_res.y;
+  d.x *= pow(u_res.x / u_res.y,1.0+(u_vigRound-0.5)*0.7);
   float dist = length(d) / 0.7071;
   float vm = clamp(u_vigMid, 0.0, 0.95);
   float ve = max(vm + 0.01, mix(vm, 1.0, u_vigFeather));
-  c *= 1.0 - u_vignette * smoothstep(vm, ve, dist) * 0.9;
+  float vigAmount=u_vignette*smoothstep(vm,ve,dist)*0.9;
+  c *= 1.0-vigAmount*(1.0-u_vigHighlights*smoothstep(0.6,1.0,luma(c)));
   c *= 1.0 + u_vigCorr * smoothstep(0.25, 1.0, dist) * 0.6;
 
   if (u_grain > 0.001) {
-    c += (hash(v_uv * u_res + 17.0) - 0.5) * u_grain * 0.18;
+    vec2 gp=v_uv*u_res/(0.5+u_grainSize*1.5);
+    float n=mix(hash(gp+17.0),hash(floor(gp*0.7)+31.0),u_grainRough*0.45);
+    c += (n-0.5)*u_grain*0.18;
   }
   outColor = vec4(clamp(c, 0.0, 1.0), 1.0);
 }`;
@@ -404,7 +466,7 @@ const UNIFORMS = [
   'u_temp', 'u_tint', 'u_vibrance', 'u_saturation', 'u_vignette', 'u_grain',
   'u_bw', 'u_bypass', 'u_profile', 'u_rawTone', 'u_res', 'u_tex',
   'u_hslHue', 'u_hslSat', 'u_hslLum', 'u_grade', 'u_gradeBlend', 'u_gradeBalance',
-  'u_curve', 'u_curveOn',
+  'u_curve', 'u_curveOn','u_point','u_pointEdit','u_focus','u_fringe','u_vigRound','u_vigHighlights','u_grainSize','u_grainRough','u_bokehBoost','u_headroom','u_focusMask','u_hasFocusMask',
   'u_glow', 'u_glowRadius', 'u_glowThreshold', 'u_glowSoft', 'u_glowProtect',
   'u_bloom', 'u_bloomRadius', 'u_bloomThreshold',
   'u_diffusion', 'u_diffusionRadius', 'u_diffusionSoft',
@@ -542,20 +604,27 @@ export class Renderer {
     this.texture = null;
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
 
-    const identity = new Uint8Array(256 * 4);
-    for (let i = 0; i < 256; i++) {
-      identity[i * 4] = i;
-      identity[i * 4 + 1] = i;
-      identity[i * 4 + 2] = i;
-      identity[i * 4 + 3] = 255;
+    const identity = new Float32Array(1024 * 4);
+    for (let i = 0; i < 1024; i++) {
+      identity[i * 4] = i/1023;
+      identity[i * 4 + 1] = i/1023;
+      identity[i * 4 + 2] = i/1023;
+      identity[i * 4 + 3] = 1;
     }
+    this.focusTex=gl.createTexture();this.focusSource=null;
+    gl.bindTexture(gl.TEXTURE_2D,this.focusTex);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(4));
     this.curveTex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.curveTex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, identity);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 1024, 1, 0, gl.RGBA, gl.FLOAT, identity);
   }
 
   setImage(img) {
@@ -568,7 +637,12 @@ export class Renderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+    if (img.joyPixels16) {
+      const pixels=halfTexture(img);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, img.width, img.height, 0, gl.RGBA, gl.HALF_FLOAT, pixels);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    } else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
     this.texture = tex;
     this.imageWidth = img.width;
     this.imageHeight = img.height;
@@ -597,8 +671,15 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.curveTex);
     if (p.curveLut) {
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 1, gl.RGBA, gl.UNSIGNED_BYTE, p.curveLut);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 1024, 1, gl.RGBA, gl.FLOAT, p.curveLut);
     }
+    gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,this.focusTex);
+    if(p.focusMaskCanvas && this.focusSource!==p.focusMaskCanvas){
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,p.focusMaskCanvas);
+      this.focusSource=p.focusMaskCanvas;
+    }
+    gl.uniform1i(this.u.u_focusMask,2);
+    gl.uniform1f(this.u.u_hasFocusMask,p.focusMaskCanvas?1:0);
     gl.uniform1i(this.u.u_curve, 1);
     gl.uniform1f(this.u.u_curveOn, p.curveLut ? 1 : 0);
     gl.uniform2f(this.u.u_res, this.canvas.width, this.canvas.height);
@@ -617,6 +698,16 @@ export class Renderer {
     gl.uniform1f(this.u.u_saturation, p.saturation || 0);
     gl.uniform1f(this.u.u_vignette, p.vignette || 0);
     gl.uniform1f(this.u.u_grain, p.grain || 0);
+    gl.uniform4fv(this.u.u_point,p.point||[0,0,.5,.45]);
+    gl.uniform4fv(this.u.u_pointEdit,p.pointEdit||[0,0,0,0]);
+    gl.uniform4fv(this.u.u_focus,p.focus||[.5,.5,.35,0]);
+    gl.uniform2fv(this.u.u_fringe,p.fringe||[0,0]);
+    gl.uniform1f(this.u.u_vigRound,p.vigRound??.5);
+    gl.uniform1f(this.u.u_vigHighlights,p.vigHighlights||0);
+    gl.uniform1f(this.u.u_grainSize,p.grainSize??.5);
+    gl.uniform1f(this.u.u_grainRough,p.grainRough??.5);
+    gl.uniform1f(this.u.u_bokehBoost,p.bokehBoost||0);
+    gl.uniform1f(this.u.u_headroom,p.headroom||0);
     gl.uniform1f(this.u.u_bw, p.bw ? 1 : 0);
     gl.uniform1fv(this.u.u_hslHue, p.hslHue || ZERO8);
     gl.uniform1fv(this.u.u_hslSat, p.hslSat || ZERO8);
@@ -736,13 +827,13 @@ function shaderHash(x, y) {
 }
 
 function lutSample(lut, ch, v) {
-  const x = clamp01(v) * 255;
+  const n=lut.length/4, x = clamp01(v) * (n-1);
   const i = Math.floor(x);
   const f = x - i;
-  const i1 = Math.min(255, i + 1);
+  const i1 = Math.min(n-1, i + 1);
   const a = lut[i * 4 + ch];
   const b = lut[i1 * 4 + ch];
-  return (a + (b - a) * f) / 255;
+  return (a + (b - a) * f) / (lut instanceof Float32Array ? 1 : 255);
 }
 
 function makeBlur(src, w, h, radPx, thr) {
@@ -878,7 +969,7 @@ function applyPipeline(data, width, height, p, bypass, lut, y0 = 0, y1 = height)
   const ca = p.ca || 0;
   const geometry = !bypass && !!(p.rot || p.flipH || p.flipV || p.perspV || p.perspH || p.distort || p.lensZoom > 1);
   const fxOn = !!(p.glow || p.bloom || p.diffusion || p.halation || p.texture || p.clarity ||
-    p.dehaze || p.motion || p.streak || p.sharp || p.nrL || p.nrC);
+    p.dehaze || p.motion || p.streak || p.sharp || p.nrL || p.nrC || p.focus?.[3] || p.fringe?.some(Boolean));
   const sampling = !bypass && (geometry || Math.abs(ca) > 0 || Math.abs(p.caBlue || 0) > 0 || fxOn);
   const src = sampling ? data.slice() : data;
   const out = sampling ? new Uint8ClampedArray(data.length) : data;
@@ -889,6 +980,26 @@ function applyPipeline(data, width, height, p, bypass, lut, y0 = 0, y1 = height)
     let b = blurCache.get(key);
     if (!b) { b = makeBlur(src, width, height, radPx, thr); blurCache.set(key, b); }
     return b;
+  };
+  const diskAt=(u,v,rad)=>{
+    const tmp=[0,0,0],sum=[0,0,0];let n=0;
+    for(let y=-2;y<=2;y++)for(let x=-2;x<=2;x++){
+      if(x*x+y*y>4)continue;
+      sampleSrc(src,width,height,u+x*rad*.5/width,v+y*rad*.5/height,tmp);
+      for(let k=0;k<3;k++)sum[k]+=tmp[k];n++;
+    }
+    return sum.map(v=>v/n*255);
+  };
+  const bilateralAt=(u,v,rad,sigma)=>{
+    const center=[0,0,0],tmp=[0,0,0],sum=[0,0,0];sampleSrc(src,width,height,u,v,center);
+    let total=0;
+    for(let y=-2;y<=2;y++)for(let x=-2;x<=2;x++){
+      sampleSrc(src,width,height,u+x*rad*.5/width,v+y*rad*.5/height,tmp);
+      const diff=(tmp[0]-center[0])**2+(tmp[1]-center[1])**2+(tmp[2]-center[2])**2;
+      const w=Math.exp(-(x*x+y*y)*.22-diff/Math.max(sigma*sigma,.0001));
+      for(let k=0;k<3;k++)sum[k]+=tmp[k]*w;total+=w;
+    }
+    return sum.map(v=>v/Math.max(total,.0001)*255);
   };
   const W = [0, 0, 0, 1];
   const rgb = [0, 0, 0];
@@ -964,6 +1075,10 @@ function applyPipeline(data, width, height, p, bypass, lut, y0 = 0, y1 = height)
           b = Math.pow(Math.max(lbB, 0), 1 / 2.2);
         }
 
+        if(p.headroom>0){
+          const y=Math.max(0,luminance(r,g,b)),mapped=Math.min(y,.72)+.28*(1-Math.exp(-Math.max(y-.72,0)/.28));
+          const k=1+((mapped/Math.max(y,.000001))-1)*p.headroom;r*=k;g*=k;b*=k;
+        }
         if(p.rawTone) {
           const y=clamp01(luminance(r,g,b));
           const d=shadows*0.28*(1-smoothstep(0,0.55,y))
@@ -1038,6 +1153,13 @@ function applyPipeline(data, width, height, p, bypass, lut, y0 = 0, y1 = height)
           }
         }
 
+        if(!bw && p.pointEdit?.[3]) {
+          const [ph,ps,pl,range]=p.point||[0,0,.5,.45];
+          const [h,s,l]=rgbHsl(clamp01(r)*255,clamp01(g)*255,clamp01(b)*255);
+          const w=pointWeight(h,s,l,ph,ps,pl,range),e=p.pointEdit;
+          hslToRgb(fract(h+e[0]*.12*w),clamp01(s+(s*.9+.1)*e[1]*w),clamp01(l+e[2]*.22*w),rgb);
+          [r,g,b]=rgb;
+        }
         const gl1 = clamp01(luminance(r, g, b));
         const lb = clamp01(gl1 + gradeBalance * 0.25);
         W[0] = 1 - smoothstep(0, 0.55, lb);
@@ -1071,6 +1193,14 @@ function applyPipeline(data, width, height, p, bypass, lut, y0 = 0, y1 = height)
           b = lutSample(lut, 2, b);
         }
 
+        if(p.fringe?.some(Boolean)) {
+          const [h,s,l]=rgbHsl(clamp01(r)*255,clamp01(g)*255,clamp01(b)*255);
+          const pd=Math.min(Math.abs(h-.78),1-Math.abs(h-.78)),gd=Math.min(Math.abs(h-.33),1-Math.abs(h-.33));
+          const band=p.fringe[0]*(1-smoothstep(.025,.12,pd))+p.fringe[1]*(1-smoothstep(.02,.09,gd));
+          const bl=sampleBlur(blurAt(1.5),su,sv);
+          const edge=smoothstep(.025,.18,Math.abs(luminance(br,bg,bb)-luminance(bl[0],bl[1],bl[2])/255));
+          hslToRgb(h,s*(1-clamp01(band*edge)),l,rgb);[r,g,b]=rgb;
+        }
         if (fxOn) {
           const lumC = clamp01(luminance(r, g, b));
           if (p.sharp > 0.001) {
@@ -1084,7 +1214,7 @@ function applyPipeline(data, width, height, p, bypass, lut, y0 = 0, y1 = height)
           }
           if (p.nrL > 0.001) {
             const rad = Math.max(0.6, Math.min(40, height * 0.0012 * (0.5 + (p.nrLDetail ?? 0.5))));
-            const bl = sampleBlur(blurAt(rad), su, sv);
+            const bl = bilateralAt(su,sv,rad,.18+(.045-.18)*(p.nrLDetail??.5));
             const lbB = luminance(bl[0], bl[1], bl[2]) / 255;
             const lc = luminance(r, g, b);
             const edge = smoothstep(0.05, 0.25, Math.abs(lc - lbB)) * (1 - (p.nrLContrast || 0));
@@ -1093,7 +1223,7 @@ function applyPipeline(data, width, height, p, bypass, lut, y0 = 0, y1 = height)
           }
           if (p.nrC > 0.001) {
             const rad = Math.max(0.8, Math.min(60, height * 0.0016 * (0.5 + (p.nrCDetail ?? 0.5))));
-            const bl = sampleBlur(blurAt(rad), su, sv);
+            const bl = bilateralAt(su,sv,rad,.32+(.10-.32)*(p.nrCDetail??.5));
             const blL = luminance(bl[0], bl[1], bl[2]) / 255;
             const sc = 1 - (p.nrCSmooth || 0.5) * 0.5;
             const k = p.nrC * 0.65;
@@ -1193,18 +1323,31 @@ function applyPipeline(data, width, height, p, bypass, lut, y0 = 0, y1 = height)
           }
         }
 
+        if(p.focus?.[3]>0) {
+          const [cx,cy,rad,amt]=p.focus;
+          let weight=smoothstep(rad*.65,rad+.22,Math.hypot(u-cx,v-cy))*amt;
+          if(p.focusAlpha&&p.focusMaskCanvas){
+            const m=p.focusMaskCanvas.width,mi=(Math.min(m-1,Math.floor(v*m))*m+Math.min(m-1,Math.floor(u*m)))*4;
+            weight=amt*(1-p.focusAlpha[mi+3]/255);
+          }
+          const bl=diskAt(su,sv,Math.max(1,height*.012*amt)),boost=(p.bokehBoost||0)*weight*.45;
+          r+=(bl[0]/255-br)*weight+Math.max(bl[0]/255-.72,0)*boost;
+          g+=(bl[1]/255-bg)*weight+Math.max(bl[1]/255-.72,0)*boost;
+          b+=(bl[2]/255-bb)*weight+Math.max(bl[2]/255-.72,0)*boost;
+        }
         let dx = u - 0.5;
         const dy = v - 0.5;
-        dx *= width / height;
+        dx *= Math.pow(width / height,1+((p.vigRound??.5)-.5)*.7);
         const dist = Math.sqrt(dx * dx + dy * dy) / 0.7071;
         const vm=Math.min(.95,Math.max(0,p.vigMid??.35)),ve=Math.max(vm+.01,vm+(1-vm)*(p.vigFeather??1));
-        const vig = 1 - vignette * smoothstep(vm, ve, dist) * 0.9;
+        const vig = 1 - vignette * smoothstep(vm, ve, dist) * 0.9 * (1-(p.vigHighlights||0)*smoothstep(.6,1,luminance(r,g,b)));
         r *= vig; g *= vig; b *= vig;
         const vc = 1 + vigCorr * smoothstep(0.25, 1, dist) * 0.6;
         r *= vc; g *= vc; b *= vc;
 
         if (grain > 0.001) {
-          const n = shaderHash(x + 17.5, y + 17.5) - 0.5;
+          const scale=.5+(p.grainSize??.5)*1.5,rough=(p.grainRough??.5)*.45;
+          const n = (shaderHash(x/scale + 17.5, y/scale + 17.5)*(1-rough)+shaderHash(Math.floor(x/scale*.7)+31,Math.floor(y/scale*.7)+31)*rough)-.5;
           r += n * grain * 0.18;
           g += n * grain * 0.18;
           b += n * grain * 0.18;
@@ -1217,6 +1360,36 @@ function applyPipeline(data, width, height, p, bypass, lut, y0 = 0, y1 = height)
     }
   }
   if (sampling && out !== data) data.set(out);
+}
+
+// Render into a floating-point target for high precision still export.
+// The returned pixels are top-to-bottom, matching ImageData coordinates.
+export function renderFloat(img,params,width,height) {
+  if(width*height>16000000)throw new Error('16-bit PNG export is limited to 16 megapixels.');
+  const canvas=document.createElement('canvas'),r=new Renderer(canvas),gl=r.gl;
+  if(!gl.getExtension('EXT_color_buffer_float'))throw new Error('Floating-point rendering is unavailable on this device.');
+  const limit=gl.getParameter(gl.MAX_TEXTURE_SIZE);
+  if(width>limit||height>limit||img.width>limit||img.height>limit)throw new Error('Image exceeds the graphics size limit.');
+  const tex=gl.createTexture(),fb=gl.createFramebuffer();
+  try {
+    gl.bindTexture(gl.TEXTURE_2D,tex);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,width,height,0,gl.RGBA,gl.HALF_FLOAT,null);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,tex,0);
+    if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw new Error('Floating-point framebuffer is unavailable.');
+    r.resize(width,height);r.setImage(img);r.setParams(params);r.render();
+    const bottom=new Float32Array(width*height*4);
+    gl.readPixels(0,0,width,height,gl.RGBA,gl.FLOAT,bottom);
+    if(gl.getError()!==gl.NO_ERROR)throw new Error('Floating-point readback failed.');
+    const top=new Float32Array(bottom.length),stride=width*4;
+    for(let y=0;y<height;y++)top.set(bottom.subarray((height-1-y)*stride,(height-y)*stride),y*stride);
+    return top;
+  } finally {
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.deleteFramebuffer(fb);gl.deleteTexture(tex);
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+  }
 }
 
 export class Renderer2D {

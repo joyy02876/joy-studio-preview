@@ -1,42 +1,49 @@
-import {estimateCA,sharpeningMask} from './optics-tools.js?v=69';
+import {encodePng16} from './png16.js';
+import {rgbHsl,pointWeight,gradientMask,estimateVertical,estimateNoise} from './develop-tools.js';
+import {mapPrecision} from './precision-source.js';
+import {estimateCA,sharpeningMask} from './optics-tools.js?v=70';
 let clippingOn=false;
-import {colorStats,matchAdjustments,luminanceMask,clippingPixels,hueBand} from './photo-tools.js?v=69';
-import {estimateHorizon,centeredFit,drawStraightenPreview} from './horizon.js?v=69';
-import {designThemeWithAssistant,readCreation,saveCreation,applyCreation} from './theme-studio.js?v=69';
-import {initCompanion} from './companion.js?v=69';
+let interactiveHist=null,interactiveHistStamp=0;
+import {colorStats,matchAdjustments,luminanceMask,clippingPixels,hueBand} from './photo-tools.js?v=70';
+import {estimateHorizon,centeredFit,drawStraightenPreview} from './horizon.js?v=70';
+import {designThemeWithAssistant,readCreation,saveCreation,applyCreation} from './theme-studio.js?v=70';
+import {initCompanion} from './companion.js?v=70';
 let companion=null;
-import {decodeRaw} from './raw-decode.js';
-import { segmentPerson, personSelection } from './person-mask.js?v=69';
+import {decodeRaw} from './raw-decode.js?v=70';
+import { segmentPerson, personSelection } from './person-mask.js?v=70';
 import { photoHash } from './similar-photos.js';
-import { buildSimilarityGroups } from './smartsort-engine.js?v=69';
+import { buildSimilarityGroups } from './smartsort-engine.js?v=70';
 import { suggestPresets } from './preset-suggestions.js';
-import { MASK_SIZE, selectRegion, suggestSeed, encodeMask, validMask, maskCanvas, paintMask, rotateMask } from './local-mask.js?v=69';
-import { BUILTIN_RECIPES, cleanRecipe, exportDimensions } from './export-recipes.js?v=69';
+import { MASK_SIZE, selectRegion, suggestSeed, encodeMask, validMask, maskCanvas, paintMask, rotateMask, combineMasks } from './local-mask.js?v=70';
+import { BUILTIN_RECIPES, cleanRecipe, exportDimensions } from './export-recipes.js?v=70';
 import { suggestLight } from './auto-light.js';
-import { Renderer, Renderer2D, webgl2Available, shaderExcerpt } from './gl.js?v=69';
-import { createSlider } from './sliders.js?v=69';
-import { parsePresetXmp, buildPresetXmp, ratingXmp, HSL_CHANNELS } from './xmp.js?v=69';
-import { t, getLang, setLang, applyI18n } from './i18n.js?v=69';
+import { Renderer, Renderer2D, renderFloat, webgl2Available, shaderExcerpt } from './gl.js?v=70';
+import { createSlider } from './sliders.js?v=70';
+import { parsePresetXmp, buildPresetXmp, ratingXmp, HSL_CHANNELS } from './xmp.js?v=70';
+import { t, getLang, setLang, applyI18n } from './i18n.js?v=70';
 const tN = (key, n, vars = {}) => t(n === 1 ? `${key}One` : key, { n, ...vars });
 import {
   listLocal, getLocal, putLocal, importFile, failedImportRecord, isSupported, canUseFs, listFolders, putFolder, removeFolderLocal,
   getCachedThumb, putCachedThumb, clearPhotos, clearThumbs, listDirectory, walkProject, findSidecar,
   ensurePermission, permissionState, verifyCopy, storageEstimate, removeLocal,
-} from './library.js?v=69';
-import { createWheel } from './wheels.js?v=69';
-import { CloudAccount } from './account.js?v=69';
-import { initSmartSort, openSmart, closeSmart, isSmartOpen, rerenderSmartSort } from './smartsort.js?v=69';
-import * as adaptive from './adaptive.js?v=69';
+} from './library.js?v=70';
+import { createWheel } from './wheels.js?v=70';
+import { CloudAccount } from './account.js?v=70';
+import { initSmartSort, openSmart, closeSmart, isSmartOpen, rerenderSmartSort } from './smartsort.js?v=70';
+import * as adaptive from './adaptive.js?v=70';
 import {
   initPhotoCoach, onPhotoChange, onLeaveEdit, openCoach, closeCoach, toggleCoach, isCoachOpen,
   getCoachCounts, rerenderCoach, guidancePaneHTML, bindGuidancePane, stopCoachPreview,
-} from './coach.js?v=69';
-import { mergeCoachFields } from './coach-engine.js?v=69';
-import { initConsistency, openConsistency, getConsistencySnapshot } from './consistency.js?v=69';
-import { mergeConsistencyFields } from './consistency-engine.js?v=69';
-import { PROFILE_LEGACY, PROFILE_STUDIO, PROFILE_PREF_KEY, normalizeProfile, profileFor } from './colour-profile.js?v=69';
-import * as rawdiag from './rawdiag.js?v=69';
+} from './coach.js?v=70';
+import { mergeCoachFields } from './coach-engine.js?v=70';
+import { initConsistency, openConsistency, getConsistencySnapshot } from './consistency.js?v=70';
+import { mergeConsistencyFields } from './consistency-engine.js?v=70';
+import { PROFILE_LEGACY, PROFILE_STUDIO, PROFILE_PREF_KEY, normalizeProfile, profileFor } from './colour-profile.js?v=70';
+import * as rawdiag from './rawdiag.js?v=70';
 
+const ADV_KEYS=['pointOn','pointH','pointS','pointL','pointRange','pointHue','pointSat','pointLum',
+  'paraShadows','paraDarks','paraLights','paraHighlights','vigRound','vigHighlights','grainSize','grainRough',
+  'fringePurple','fringeGreen','headroom','upscale','focusBlur','focusX','focusY','focusWidth','bokehBoost'];
 const HSL_KEYS = HSL_CHANNELS.map(([key]) => key);
 const GRADES = ['shadows', 'midtones', 'highlights', 'global'];
 const EFFECT_KEYS = [
@@ -69,7 +76,7 @@ const GENERIC_LENS = { name: 'Generic lens profile', distort: 0.07, vig: 0.14 };
 const NUMERIC_KEYS = [
   'exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks',
   'temp', 'tint', 'vibrance', 'saturation', 'vignette', 'grain',
-  ...EFFECT_KEYS, ...DETAIL_KEYS, ...OPTICS_KEYS, ...GEOMETRY_KEYS,
+  ...EFFECT_KEYS, ...DETAIL_KEYS, ...OPTICS_KEYS, ...GEOMETRY_KEYS, ...ADV_KEYS,
 ];
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
@@ -178,18 +185,23 @@ function evalCurve(sp, x) {
   );
 }
 
-function compositeCurveLut(curves) {
+function compositeCurveLut(curves, edit={}) {
   const c = normCurves(curves);
-  if (isIdentityCurves(c)) return null;
+  const para=[edit.paraShadows||0,edit.paraDarks||0,edit.paraLights||0,edit.paraHighlights||0];
+  if (isIdentityCurves(c) && !para.some(Boolean)) return null;
   const sp = {};
   for (const ch of CURVE_CHANNELS) sp[ch] = curveSpline(c[ch]);
-  const lut = new Uint8Array(256 * 4);
-  for (let i = 0; i < 256; i++) {
-    const base = evalCurve(sp.rgb, i / 255);
-    lut[i * 4] = Math.round(evalCurve(sp.r, base) * 255);
-    lut[i * 4 + 1] = Math.round(evalCurve(sp.g, base) * 255);
-    lut[i * 4 + 2] = Math.round(evalCurve(sp.b, base) * 255);
-    lut[i * 4 + 3] = 255;
+  const lut = new Float32Array(1024 * 4);
+  for (let i = 0; i < 1024; i++) {
+    const x=i/1023;
+    const centers=[.12,.36,.64,.88];
+    let shift=0;
+    for(let j=0;j<4;j++) shift+=para[j]/100*Math.exp(-Math.pow((x-centers[j])/.21,2))*.18;
+    const base = evalCurve(sp.rgb, clamp(x+shift*Math.sin(Math.PI*x),0,1));
+    lut[i * 4] = evalCurve(sp.r, base);
+    lut[i * 4 + 1] = evalCurve(sp.g, base);
+    lut[i * 4 + 2] = evalCurve(sp.b, base);
+    lut[i * 4 + 3] = 1;
   }
   return lut;
 }
@@ -227,15 +239,22 @@ function newEdit() {
     ca: 0, caBlue:0, vigCorr: 0, lensStrength:100,
     rotate: 0, levelFit: false, perspV: 0, perspH: 0, distortion: 0,
     flipH: false, flipV: false, orientation: 0, lensCorr: false,
+    headroom:0,pointOn:0,pointH:0,pointS:0,pointL:50,pointRange:45,pointHue:0,pointSat:0,pointLum:0,
+    paraShadows:0,paraDarks:0,paraLights:0,paraHighlights:0,
+    vigRound:50,vigHighlights:0,grainSize:50,grainRough:50,fringePurple:0,fringeGreen:0,
+    upscale:0,focusBlur:0,focusX:50,focusY:50,focusWidth:35,bokehBoost:0,
     wbMode: 'shot', profile: PROFILE_LEGACY,
     hsl: hslZero(), grading: gradeZero(), curves: identityCurves(),
-    crop: { x: 0, y: 0, w: 1, h: 1 }, mask: null, extraMasks: [],
+    crop: { x: 0, y: 0, w: 1, h: 1 }, mask: null, extraMasks: [], focusSubject:null,
   };
 }
 
 const FULL_CROP = { x: 0, y: 0, w: 1, h: 1 };
 
 const EDIT_RANGES = {
+  pointOn:[0,1],pointH:[0,360],pointS:[0,100],pointL:[0,100],pointRange:[1,100],
+  vigRound:[0,100],vigHighlights:[0,100],grainSize:[0,100],grainRough:[0,100],
+  headroom:[0,100],fringePurple:[0,100],fringeGreen:[0,100],upscale:[0,1],focusBlur:[0,100],focusX:[0,100],focusY:[0,100],focusWidth:[5,90],bokehBoost:[0,100],
   vigMid:[0,95], vigFeather:[1,100], lensStrength:[0,150], exposure: [-2, 2], rotate: [-45, 45], orientation: [0, 3],
   sharpRadius: [0, 10], glowRadius: [0, 100], bloomRadius: [0, 100],
   diffusionRadius: [0, 100], halationRadius: [0, 100],
@@ -918,14 +937,14 @@ function groupPairs(list) {
 /* Copy / paste settings groups actually supported by the engine */
 const COPY_GROUPS = [
   { key: 'wb', label: 'cp.g.wb', keys: ['temp', 'tint'] },
-  { key: 'light', label: 'cp.g.light', keys: ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks'] },
+  { key: 'light', label: 'cp.g.light', keys: ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'headroom', 'paraShadows','paraDarks','paraLights','paraHighlights'] },
   { key: 'curve', label: 'cp.g.curve' },
   { key: 'hsl', label: 'cp.g.hsl' },
-  { key: 'color', label: 'cp.g.color', keys: ['vibrance', 'saturation', 'bw'] },
+  { key: 'color', label: 'cp.g.color', keys: ['vibrance', 'saturation', 'bw',...ADV_KEYS.filter(k=>k.startsWith('point'))] },
   { key: 'grading', label: 'cp.g.grading' },
-  { key: 'effects', label: 'cp.g.effects', keys: ['vignette', 'grain', ...EFFECT_KEYS] },
+  { key: 'effects', label: 'cp.g.effects', keys: ['vignette', 'grain', ...EFFECT_KEYS,'vigRound','vigHighlights','grainSize','grainRough','focusBlur','focusX','focusY','focusWidth','bokehBoost'] },
   { key: 'detail', label: 'cp.g.detail', keys: DETAIL_KEYS },
-  { key: 'optics', label: 'cp.g.optics', keys: [...OPTICS_KEYS, 'lensCorr'] },
+  { key: 'optics', label: 'cp.g.optics', keys: [...OPTICS_KEYS, 'lensCorr','fringePurple','fringeGreen'] },
   { key: 'crop', label: 'cp.g.crop' },
   { key: 'geometry', label: 'cp.g.geometry', keys: [...GEOMETRY_KEYS, 'flipH', 'flipV'] },
 ];
@@ -1032,6 +1051,7 @@ function normalizeEdit(raw = {}) {
     e.ca=raw.ca*(.0025/.012);e.caBlue=-e.ca;
   }
   clampEdit(e);
+  for(const k of ADV_KEYS) if(!Number.isFinite(raw[k])) e[k]=DEFAULTS[k];
   e.levelFit = !!raw.levelFit;
   e.bw = !!raw.bw;
   e.flipH = !!raw.flipH;
@@ -1044,6 +1064,7 @@ function normalizeEdit(raw = {}) {
     : (e.temp !== 0 || e.tint !== 0 ? 'custom' : 'shot');
   e.curves = normCurves(raw.curves || (Array.isArray(raw.curve) ? { rgb: raw.curve } : null));
   e.crop = normCrop(raw.crop);
+  e.focusSubject = validMask(raw.focusSubject);
   e.mask = validMask(raw.mask);
   e.extraMasks = e.mask && Array.isArray(raw.extraMasks) ? raw.extraMasks.slice(0,4).map(validMask).filter(Boolean) : [];
   if (raw.hsl) {
@@ -1104,6 +1125,7 @@ function applyEdit(target, source) {
   target.curves = next.curves;
   target.hsl = next.hsl;
   target.grading = next.grading;
+  target.focusSubject = next.focusSubject;
   target.mask = next.mask;
   target.extraMasks = next.extraMasks;
   if (source && source.crop) target.crop = next.crop;
@@ -1148,6 +1170,18 @@ function lensStatusText(edit, photo) {
   return `Generic estimated profile · ${strength}% strength. Adjust to suit the image.`;
 }
 
+let focusCache={key:'',canvas:null,alpha:null};
+function focusProtection(edit) {
+  if(!edit.focusSubject)return {};
+  const key=JSON.stringify([edit.focusSubject.data,edit.focusSubject.invert,edit.focusSubject.orientation,edit.orientation,edit.crop]);
+  if(focusCache.key!==key){
+    const canvas=maskCanvas(edit.focusSubject,edit.orientation,edit.crop);
+    const alpha=canvas.getContext('2d',{willReadFrequently:true}).getImageData(0,0,canvas.width,canvas.height).data;
+    focusCache={key,canvas,alpha};
+  }
+  return {focusMaskCanvas:focusCache.canvas,focusAlpha:focusCache.alpha};
+}
+
 function toGL(edit, photo = null) {
   const e = normalizeEdit(edit);
   const p = photo || (state.current ? photoById(state.current) : null);
@@ -1164,6 +1198,13 @@ function toGL(edit, photo = null) {
     tint: e.tint / 100,
     vibrance: e.vibrance / 100,
     saturation: e.saturation / 100,
+    headroom:e.headroom/100,
+    point:[e.pointH/360,e.pointS/100,e.pointL/100,e.pointRange/100],
+    pointEdit:[e.pointHue/100,e.pointSat/100,e.pointLum/100,e.pointOn],
+    vigRound:e.vigRound/100,vigHighlights:e.vigHighlights/100,grainSize:e.grainSize/100,grainRough:e.grainRough/100,
+    fringe:[e.fringePurple/100,e.fringeGreen/100],
+    ...focusProtection(e),
+    focus:[e.focusX/100,e.focusY/100,e.focusWidth/100,e.focusBlur/100],bokehBoost:e.bokehBoost/100,
     vignette: e.vignette / 100, vigMid:e.vigMid/100, vigFeather:e.vigFeather/100,
     grain: e.grain / 100,
     bw: !!e.bw,
@@ -1212,7 +1253,7 @@ function toGL(edit, photo = null) {
     distort: clamp(e.distortion / 100 + (lens ? lens.distort*e.lensStrength/100 : 0), -1.5, 1.5),
     flipH: e.flipH ? 1 : 0,
     flipV: e.flipV ? 1 : 0,
-    curveLut: compositeCurveLut(e.curves),
+    curveLut: compositeCurveLut(e.curves,e),
     hslHue: new Float32Array(HSL_KEYS.map((k) => e.hsl[k].h / 100)),
     hslSat: new Float32Array(HSL_KEYS.map((k) => e.hsl[k].s / 100)),
     hslLum: new Float32Array(HSL_KEYS.map((k) => e.hsl[k].l / 100)),
@@ -1405,7 +1446,10 @@ function renderToCompat(img, params, w, h, bypass = false) {
       saturation:clamp(plain.saturation+m.saturation/100,-1,1),
       contrast:clamp(plain.contrast+(m.contrast||0)/100,-1,1),
       highlights:clamp(plain.highlights+(m.highlights||0)/100,-1,1),
-      shadows:clamp(plain.shadows+(m.shadows||0)/100,-1,1)},w,h);
+      shadows:clamp(plain.shadows+(m.shadows||0)/100,-1,1),
+      temp:clamp(plain.temp+(m.temp||0)/100,-1,1),tint:clamp(plain.tint+(m.tint||0)/100,-1,1),
+      texture:clamp(plain.texture+(m.texture||0)/100,-1,1),
+      clarity:clamp(plain.clarity+(m.clarity||0)/100,-1,1),dehaze:clamp(plain.dehaze+(m.dehaze||0)/100,-1,1)},w,h);
     const layer=document.createElement('canvas');layer.width=w;layer.height=h;
     const lc=layer.getContext('2d');lc.drawImage(local,0,0);
     lc.globalCompositeOperation='destination-in';
@@ -1522,7 +1566,7 @@ function cropSource(img, c) {
   cv.width = sw;
   cv.height = sh;
   cv.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
-  return cv;
+  return img.joyPixels16 ? mapPrecision(img,cv,(x,y)=>[x+sx,y+sy]) : cv;
 }
 
 function orientationOf(edit) {
@@ -1542,7 +1586,9 @@ function orientedSource(img, q) {
   else if (q === 2) { ctx.translate(cv.width, cv.height); ctx.rotate(Math.PI); }
   else { ctx.translate(0, cv.height); ctx.rotate(-Math.PI / 2); }
   ctx.drawImage(img, 0, 0);
-  return cv;
+  if(!img.joyPixels16) return cv;
+  return mapPrecision(img,cv,(x,y)=>q===1?[y,img.height-1-x]:
+    q===2?[img.width-1-x,img.height-1-y]:[img.width-1-y,x]);
 }
 
 let levelCache={source:null,angle:0,result:null};
@@ -1555,7 +1601,11 @@ function levelSource(source,edit) {
   const cv=document.createElement('canvas');cv.width=w;cv.height=h;
   const ctx=cv.getContext('2d');ctx.imageSmoothingQuality='high';ctx.translate(w/2,h/2);ctx.rotate(-a);ctx.scale(zoom,zoom);
   ctx.drawImage(source,-w/2,-h/2,w,h);
-  levelCache={source,angle,result:cv};return cv;
+  const result=source.joyPixels16?mapPrecision(source,cv,(x,y)=>{
+    const dx=(x-(w-1)/2)/zoom,dy=(y-(h-1)/2)/zoom;
+    return [Math.cos(a)*dx-Math.sin(a)*dy+(w-1)/2,Math.sin(a)*dx+Math.cos(a)*dy+(h-1)/2];
+  }):cv;
+  levelCache={source,angle,result};return result;
 }
 function editOrientedSource(edit) {
   if (!currentImage) return null;
@@ -1597,9 +1647,17 @@ function draw() {
   updateSharpOverlay();
   updateMaskPreview(src, edit);
   syncDevTools();
+  const precisionStatus=$('#raw-precision-status');
+  if(precisionStatus){
+    const raw=photoById(state.current)?.previewFrom==='libraw';precisionStatus.hidden=!raw;
+    if(raw)precisionStatus.textContent=currentImage.joyPixels16
+      ?(rendererMode==='2d'?'16-bit RAW decoded · 8-bit compatibility rendering':'16-bit RAW samples · floating-point GPU rendering')
+      :'RAW preview · loading higher precision or using compatibility rendering';
+  }
   if (holdingOriginal) return;
   refreshCompare();
   refreshCurveHistogram();
+  refreshInteractiveHistogram();
   if (state.cropMode) layoutCrop();
 }
 
@@ -2724,7 +2782,7 @@ async function exportSource(p) {
       if(!file && rec?.meta?.handle) file=await rec.meta.handle.getFile();
     }
     if(!file) throw new Error('Original RAW is unavailable');
-    const decoded=await decodeRaw(file,12000);
+    const decoded=await decodeRaw(file,12000,true);
     return {image:decoded.source,release:decoded.release};
   }
   const image=await loadImage(p.originalUrl && !p.raw ? p.originalUrl : p.large);
@@ -2738,8 +2796,34 @@ async function jpegFor(p, recipe = null) {
     let w=base.width,h=base.height;
     const maxDim=Math.max(w,h);
     if(maxDim>12000) {const s=12000/maxDim;w=Math.max(1,Math.round(w*s));h=Math.max(1,Math.round(h*s));}
+    if(edit.upscale) {
+      const scale=Math.min(2,12000/Math.max(w,h),Math.sqrt(40000000/(w*h)));
+      if(scale>1){w=Math.round(w*scale);h=Math.round(h*scale);}
+    }
     if(recipe) [w,h]=exportDimensions(w,h,recipe.maxSize);
-    const canvas=renderToCompat(base,toGL(edit,p),w,h);
+    const params=toGL(edit,p);
+    if(recipe?.format==='png16') {
+      if(use2DForExport())throw new Error('16-bit PNG requires floating-point WebGL rendering.');
+      const {mask,extraMasks=[],...plain}=params;
+      const pixels=renderFloat(base,plain,w,h);
+      for(const m of [mask,...extraMasks].filter(Boolean)) {
+        const local=renderFloat(base,{...plain,
+          ev:clamp(plain.ev+m.exposure,-4,4),saturation:clamp(plain.saturation+m.saturation/100,-1,1),
+          contrast:clamp(plain.contrast+(m.contrast||0)/100,-1,1),
+          highlights:clamp(plain.highlights+(m.highlights||0)/100,-1,1),shadows:clamp(plain.shadows+(m.shadows||0)/100,-1,1),
+          temp:clamp(plain.temp+(m.temp||0)/100,-1,1),tint:clamp(plain.tint+(m.tint||0)/100,-1,1),
+          texture:clamp(plain.texture+(m.texture||0)/100,-1,1),clarity:clamp(plain.clarity+(m.clarity||0)/100,-1,1),
+          dehaze:clamp(plain.dehaze+(m.dehaze||0)/100,-1,1)},w,h);
+        const c=document.createElement('canvas');c.width=w;c.height=h;
+        const ctx=c.getContext('2d',{willReadFrequently:true});
+        ctx.drawImage(maskCanvas(m,params.maskOrientation,params.maskCrop),0,0,w,h);
+        const alpha=ctx.getImageData(0,0,w,h).data;
+        for(let i=0;i<pixels.length;i+=4){const a=alpha[i+3]/255;
+          for(let k=0;k<3;k++)pixels[i+k]+=a*(local[i+k]-pixels[i+k]);}
+      }
+      return await encodePng16(pixels,w,h);
+    }
+    const canvas=renderToCompat(base,params,w,h);
     const png=recipe?.format==='png';
     const blob=await new Promise(resolve=>canvas.toBlob(resolve,png?'image/png':'image/jpeg',(recipe?.quality??92)/100));
     canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
@@ -2763,7 +2847,7 @@ function openSave(targetIds = null) {
   openModal(`<div class="export-settings"><span class="theme-eyebrow">Output settings</span><h3>Export photos</h3>
     <p class="mnote">Choose a format and size for your finished image.</p>
     <div class="mrow"><label for="s-format">File format</label><select id="s-format">
-      <option value="jpeg">JPEG</option><option value="png">PNG</option>
+      <option value="jpeg">JPEG</option><option value="png">PNG</option><option value="png16">PNG 16-bit</option>
       <option value="raw">${t('save.fmt.raw')}</option><option value="both">${t('save.fmt.both')}</option>
     </select></div>
     <div class="mrow"><label for="s-recipe">Export recipe</label><select id="s-recipe">
@@ -2774,7 +2858,7 @@ function openSave(targetIds = null) {
     <div class="mrow"><label for="s-suffix">Filename suffix</label><input id="s-suffix" maxlength="24" value="_joy"></div>
     <div class="mrow"><input id="s-recipe-name" maxlength="48" placeholder="Recipe name"><button class="tbtn" id="s-recipe-save">Save recipe</button></div>
     <p class="export-summary" id="s-summary" role="status"></p>
-    <p class="mnote">Rendered images use sRGB. Original RAW files retain their original data.</p>
+    <p class="mnote">The Enhance panel offers interpolated enlargement. Rendered images use sRGB. PNG 16-bit requires floating-point graphics and is limited to 16 megapixels. Original RAW files retain their original data.</p>
     ${canFs ? `<div class="savedest">
       <label class="savenew"><input type="checkbox" id="s-new" checked> ${t('save.newFolder')}</label>
       <input id="s-name" class="savename" value="JOY picks" spellcheck="false" aria-label="${t('save.folderName')}">
@@ -2793,19 +2877,22 @@ function openSave(targetIds = null) {
   const pickList = () => targetIds ? targetIds.map(photoById).filter(Boolean) : picksFor();
   const updateSummary=()=>{
     const format=fmtSel.value,quality=$('#s-quality'),size=$('#s-size');
-    quality.disabled=format==='png'||format==='raw';
-    $('#s-fmt-note').hidden=format==='jpeg'||format==='png';
+    quality.disabled=format.startsWith('png')||format==='raw';
+    $('#s-fmt-note').hidden=format==='jpeg'||format.startsWith('png');
     const list=pickList(),p=list[0],ed=p?ensureEdit(p.id):null;
     if(!p||!ed){$('#s-summary').textContent='No photos selected.';return;}
     const dims=orientedDims({width:p.width||1,height:p.height||1},ed),c=normCrop(ed.crop);
-    const [w,h]=exportDimensions(Math.round(dims.w*c.w),Math.round(dims.h*c.h),+size.value||0);
-    $('#s-summary').textContent=format==='raw'?'Original RAW · unedited file':`${w} × ${h} px${list.length>1?' · first photo':''} · ${format==='png'?'PNG':'JPEG '+quality.value+'%'}`;
+    let bw=Math.round(dims.w*c.w),bh=Math.round(dims.h*c.h);
+    if(ed.upscale){const scale=Math.min(2,12000/Math.max(bw,bh),Math.sqrt(40000000/(bw*bh)));
+      if(scale>1){bw=Math.round(bw*scale);bh=Math.round(bh*scale);}}
+    const [w,h]=exportDimensions(bw,bh,+size.value||0);
+    $('#s-summary').textContent=format==='raw'?'Original RAW · unedited file':`${w} × ${h} px${list.length>1?' · first photo':''} · ${format.startsWith('png')?(format==='png16'?'PNG 16-bit':'PNG'):'JPEG '+quality.value+'%'}`;
   };
   const readFields = () => cleanRecipe({ id:'custom', name:$('#s-recipe-name').value || 'Custom',
     format:fmtSel.value, quality:$('#s-quality').value, maxSize:$('#s-size').value, suffix:$('#s-suffix').value });
   const setFields = r => {
     fmtSel.value = r.format; $('#s-quality').value = r.quality; $('#s-size').value = r.maxSize;
-    $('#s-suffix').value = r.suffix; $('#s-fmt-note').hidden = r.format === 'jpeg'||r.format==='png'; updateSummary();
+    $('#s-suffix').value = r.suffix; $('#s-fmt-note').hidden = r.format === 'jpeg'||r.format.startsWith('png'); updateSummary();
   };
   $('#s-recipe').onchange = () => {
     recipe = recipes.find(r=>r.id === $('#s-recipe').value) || readFields();
@@ -2830,7 +2917,7 @@ function openSave(targetIds = null) {
   updateSummary();
   $('#s-close').onclick = closeModal;
   fmtSel.addEventListener('change', () => {
-    $('#s-fmt-note').hidden = fmtSel.value === 'jpeg'||fmtSel.value==='png';
+    $('#s-fmt-note').hidden = fmtSel.value === 'jpeg'||fmtSel.value.startsWith('png');
   });
 
   $('#s-list').onclick = () => {
@@ -2867,7 +2954,7 @@ function openSave(targetIds = null) {
     let skipped = 0;
     for (const p of list) {
       if (format !== 'raw') {
-        jobs.push({ name: uniqueJobName(`${baseFileName(p)}${exportRecipe.suffix}.${format==='png'?'png':'jpg'}`, used), make: () => jpegFor(p, exportRecipe) });
+        jobs.push({ name: uniqueJobName(`${baseFileName(p)}${exportRecipe.suffix}.${format.startsWith('png')?'png':'jpg'}`, used), make: () => jpegFor(p, exportRecipe) });
       }
       if (format === 'raw' || format === 'both') {
         if (p.raw && (p.rawBlob || p.handle)) {
@@ -7368,6 +7455,17 @@ function buildPanel() {
   const geometry=makePanelGroup('geometry','Crop, Frame & Geometry');
   geometry.el.id='develop-geometry';els.panelScroll.append(geometry.el);
   if(developCropTools)geometry.body.append(developCropTools);
+  const upright=document.createElement('button');upright.type='button';upright.className='tbtn';
+  upright.textContent='Auto vertical';upright.title='Estimate vertical convergence from visible edges';
+  upright.onclick=()=>{
+    if(!state.current||!currentImage)return;
+    const value=estimateVertical(editOrientedSource(ensureEdit(state.current)));
+    if(value===null){toast('Not enough clear vertical lines to estimate perspective.');return;}
+    const ed=ensureEdit(state.current),before=cloneEdit(ed);ed.perspV=value;
+    commitHistory(state.current,'hist.geom',before);saveSoon();syncPanel();scheduleRender();
+  };geometry.body.append(upright);
+  const guide=document.createElement('button');guide.type='button';guide.className='tbtn';guide.textContent='Guided vertical…';
+  guide.onclick=openGuidedVertical;geometry.body.append(guide);
   geometry.el.querySelector('.grp-toggle').addEventListener('click',()=>{
     if(geometry.el.classList.contains('collapsed')&&state.cropMode)setCrop(false);
     else if(!geometry.el.classList.contains('collapsed')&&!state.cropMode&&state.current)setCrop(true);
@@ -7382,6 +7480,10 @@ function buildPanel() {
   const manageMasks=document.createElement('button');
   manageMasks.type='button';manageMasks.className='tbtn';manageMasks.textContent='Manage masks…';
   manageMasks.onclick=openMaskManager;subjects.lastElementChild.append(manageMasks);
+  for(const [kind,label] of [['linear','Linear gradient…'],['radial','Radial gradient…']]) {
+    const b=document.createElement('button');b.type='button';b.className='tbtn';b.textContent=label;
+    b.onclick=()=>openSubjectMask(-1,kind);subjects.lastElementChild.append(b);
+  }
   const range=document.createElement('button');range.type='button';range.className='tbtn';
   range.textContent='Luminance mask…';range.onclick=()=>openSubjectMask(-1,'shadows');subjects.lastElementChild.append(range);
   const match=document.createElement('button');match.type='button';match.className='tbtn';
@@ -7492,10 +7594,33 @@ function buildPanel() {
 
   const hosts = {geometry:geometry.body};
   const panelFor = (key) => {
+    if(key==='parametric') return para.body;
     if (!hosts[key]) {
-      const g = makePanelGroup(key, t(`panel.groups.${key}`));
+      const g = makePanelGroup(key, ({point:'Point Color',focus:'Lens Focus Blur',detailExtra:'Enhance'})[key] || t(`panel.groups.${key}`));
       els.panelScroll.append(g.el);
       hosts[key] = g.body;
+      if(key==='focus') {
+        const b=document.createElement('button');b.type='button';b.className='tbtn';b.textContent='Protect detected subject';
+        const note=document.createElement('p');note.className='fx-note';note.textContent='Focus blur uses a soft focus region. Subject protection keeps the detected person sharp and blurs the surrounding area.';
+        b.onclick=async()=>{
+          if(!state.current||!currentImage)return;
+          const id=state.current,ed=ensureEdit(id);b.disabled=true;note.textContent='Detecting the subject…';
+          try {
+            const src=levelSource(editOrientedSource(ed),ed),seg=await segmentPerson(src);
+            if(state.current!==id)return;
+            const bytes=personSelection(seg,'people');
+            if(!bytes.some(v=>v>32)){note.textContent='No person detected. Adjust the focus region manually.';return;}
+            const before=cloneEdit(ed);ed.focusSubject=validMask({data:encodeMask(bytes),kind:'people',orientation:orientationOf(ed)});
+            ed.focusBlur ||= 45;commitHistory(id,'Subject focus',before);saveSoon();syncPanel();scheduleRender();
+            note.textContent='Subject protected. Adjust focus blur to taste.';
+          } catch {note.textContent='Subject detection could not load.';}
+          finally {b.disabled=false;}
+        };
+        const clear=document.createElement('button');clear.type='button';clear.className='tbtn';clear.textContent='Clear protection';
+        clear.onclick=()=>{if(!state.current)return;const ed=ensureEdit(state.current),before=cloneEdit(ed);
+          ed.focusSubject=null;commitHistory(state.current,'Subject focus',before);saveSoon();scheduleRender();};
+        g.body.append(b,clear,note);
+      }
     }
     return hosts[key];
   };
@@ -7515,13 +7640,34 @@ function buildPanel() {
   auto.title = 'Suggest a conservative tonal starting point';
   auto.onclick = autoLight;
   lightBody.prepend(auto);
+  mountInteractiveHistogram(lightBody);
+  const rawPrecision=document.createElement('p');rawPrecision.id='raw-precision-status';rawPrecision.className='fx-note';
+  rawPrecision.hidden=true;lightBody.prepend(rawPrecision);
   const colorBody = panelFor('color');
+  const pointPick=document.createElement('button');pointPick.type='button';pointPick.className='tbtn';
+  pointPick.textContent='Pick precise color…';pointPick.onclick=openPointColor;colorBody.append(pointPick);
   colorBody.prepend(match);
   buildWB(colorBody);
   buildCurveGroup();
+  const para=makePanelGroup('parametric','Parametric Tone Curve');
+  para.el.classList.add('collapsed');para.el.querySelector('.grp-toggle').classList.add('closed');
+  panelUI.parametric=true;els.panelScroll.append(para.el);
+
   buildGrading();
   panelFor('effects');
 
+  if(!SLIDERS.some(s=>s.advancedNew)) for(const [key,label,min,max,def] of [
+    ['headroom','Highlight roll-off',0,100,0],
+    ['paraShadows','Shadows',-100,100,0],['paraDarks','Darks',-100,100,0],['paraLights','Lights',-100,100,0],['paraHighlights','Highlights',-100,100,0],
+    ['pointOn','Enable point color',0,1,0],['pointRange','Color range',1,100,45],['pointHue','Hue shift',-100,100,0],['pointSat','Saturation shift',-100,100,0],['pointLum','Brightness shift',-100,100,0],
+    ['vigRound','Vignette roundness',0,100,50],['vigHighlights','Vignette highlights',0,100,0],['grainSize','Grain size',0,100,50],['grainRough','Grain roughness',0,100,50],
+    ['upscale','2× interpolated export (0 off, 1 on)',0,1,0],
+    ['fringePurple','Purple defringe',0,100,0],['fringeGreen','Green defringe',0,100,0],
+    ['focusBlur','Focus blur',0,100,0],['focusX','Focus center X',0,100,50],['focusY','Focus center Y',0,100,50],['focusWidth','Focus radius',5,90,35],['bokehBoost','Blur highlight boost',0,100,0]
+  ]) {
+    const group=key==='headroom'?'light':key.startsWith('para')?'parametric':key.startsWith('point')?'point':key.startsWith('vig')||key.startsWith('grain')?'effects':key.startsWith('fringe')?'optics':key==='upscale'?'detailExtra':'focus';
+    SLIDERS.push({group,key,min,max,def,label,advancedNew:true});
+  }
   const sectionOf = new Map(),subHosts=new Map();
   let recipesAdded=false;
   for (const spec of SLIDERS) {
@@ -7538,13 +7684,24 @@ function buildPanel() {
         subHosts.set(groupKey,addFxSubgroup(host,groupKey,members,label));
       }
       host=subHosts.get(groupKey);
+      if(spec.group==='detail'&&section==='nrLuma'&&spec.key==='nrLuma'){
+        const denoise=document.createElement('button');denoise.type='button';denoise.className='tbtn';
+        denoise.textContent='Auto edge-aware denoise';denoise.onclick=()=>{
+          if(!state.current||!currentImage)return;
+          const c=document.createElement('canvas');c.width=256;c.height=256;
+          const ctx=c.getContext('2d',{willReadFrequently:true});ctx.drawImage(currentImage,0,0,256,256);
+          const n=estimateNoise(ctx.getImageData(0,0,256,256).data,256,256);
+          const ed=ensureEdit(state.current),before=cloneEdit(ed);ed.nrLuma=n.luma;ed.nrColor=n.color;
+          commitHistory(state.current,'Auto denoise',before);saveSoon();syncPanel();scheduleRender();
+        };host.prepend(denoise);
+      }
     } else if(spec.section && sectionOf.get(spec.group)!==spec.section && spec.group!=='geometry') {
       sectionOf.set(spec.group,spec.section);
       const head=document.createElement('div');head.className='fx-head';head.textContent=t(spec.section);host.append(head);
     }
     const el = createSlider({
       ...spec,
-      label: t(`slider.${spec.key}`),
+      label: spec.label || t(`slider.${spec.key}`),
       def: spec.def ?? 0,
       format: spec.format || INT,
       onInput: (value) => {
@@ -7782,6 +7939,18 @@ async function enterEdit(id) {
   } catch (err) {
     console.error('Develop render failed', err);
     openRenderIssue(err);
+  }
+  // Keep the quick thumbnail available while the original is decoded for Develop.
+  if(p.raw && p.previewFrom==='libraw') {
+    try {
+      const file=p.rawBlob || (await getLocal(id))?.original || (p.handle?await p.handle.getFile():null);
+      if(!file || state.current!==id) return;
+      const decoded=await decodeRaw(file,2560,true);
+      if(state.current!==id) {decoded.release();return;}
+      currentImage=decoded.source; rendererImage=null;
+      orientedCache={key:'',src:null};croppedCache={key:'',src:null};
+      draw();
+    } catch(err) {console.warn('High precision RAW preview unavailable; using camera preview',err);}
   }
 }
 
@@ -12306,8 +12475,17 @@ function openMaskManager() {
   openModal(`<h3>Local masks</h3><p class="mnote">Each mask has its own adjustments. Later masks take priority where selections overlap.</p>
     ${masks.map((m,i)=>`<div class="mrow"><span>${i+1}. ${esc(m.kind||'region')}</span>
       <button class="tbtn" data-mask-edit="${i}">Edit</button><button class="tbtn" data-mask-del="${i}">Remove</button></div>`).join('')}
+    ${masks.length>=2?`<div class="mrow"><label>Combine with <select id="mask-combine-other">${masks.slice(1).map((m,i)=>`<option value="${i+1}">Mask ${i+2}</option>`).join('')}</select></label>
+      <select id="mask-combine-op"><option value="intersect">Intersect</option><option value="subtract">Subtract</option><option value="add">Add</option></select>
+      <button class="tbtn" id="mask-combine">Combine into first</button></div>`:''}
     <div class="del-actions"><button class="tbtn" id="mask-manager-close">Close</button>
     <button class="tbtn primary" id="mask-manager-add" ${masks.length>=5?'disabled':''}>Add mask</button></div>`);
+  if($('#mask-combine')) $('#mask-combine').onclick=()=>{
+    const before=cloneEdit(edit),index=+$('#mask-combine-other').value;
+    masks[0]=combineMasks(masks[0],masks[index],$('#mask-combine-op').value);masks.splice(index,1);
+    edit.mask=masks[0];edit.extraMasks=masks.slice(1);
+    commitHistory(id,'hist.localMask',before);saveStore();scheduleRender();openMaskManager();
+  };
   $('#mask-manager-close').onclick=closeModal;
   $('#mask-manager-add').onclick=()=>openSubjectMask(-1);
   for(const b of document.querySelectorAll('[data-mask-edit]')) b.onclick=()=>openSubjectMask(+b.dataset.maskEdit);
@@ -12361,7 +12539,7 @@ function openSubjectMask(index=0,initialRange=null) {
     <label class="mask-field">Colour tolerance <input id="mask-tol" type="range" min="10" max="150" value="${draft.tolerance}"></label>
     <label class="mask-field">Local exposure <input id="mask-ev" type="range" min="-2" max="2" step=".05" value="${draft.exposure}"></label>
     <label class="mask-field">Local saturation <input id="mask-sat" type="range" min="-100" max="100" value="${draft.saturation}"></label>
-    ${[['shadows','Local shadows'],['highlights','Local highlights'],['contrast','Local contrast']].map(([k,n])=>`<label class="mask-field">${n} <input id="mask-${k}" type="range" min="-100" max="100" value="${draft[k]||0}"></label>`).join('')}
+    ${[['shadows','Local shadows'],['highlights','Local highlights'],['contrast','Local contrast'],['temp','Local temperature'],['tint','Local tint'],['texture','Local texture'],['clarity','Local clarity'],['dehaze','Local dehaze']].map(([k,n])=>`<label class="mask-field">${n} <input id="mask-${k}" type="range" min="-100" max="100" value="${draft[k]||0}"></label>`).join('')}
     <label class="mask-field"><input id="mask-invert" type="checkbox" ${draft.invert?'checked':''}> Select outside region</label>
     <div class="del-actions"><button class="tbtn" id="mask-cancel">Cancel</button>
     ${existing?'<button class="tbtn" id="mask-remove">Remove mask</button>':''}
@@ -12437,12 +12615,20 @@ function openSubjectMask(index=0,initialRange=null) {
     const old=brushHistory.pop();if(old){Object.assign(draft,old);refresh();}
     $('#mask-undo').disabled=!brushHistory.length;
   };
+  let gradientKind=['linear','radial'].includes(initialRange)?initialRange:'';
+  const setGradient=()=>{
+    draft.kind=gradientKind;draft.invert=false;
+    draft.data=encodeMask(gradientMask(gradientKind,draft.x,draft.y));
+    status.textContent='Click the image to reposition the gradient.';
+    refresh();
+  };
   cv.onclick = e => {
     if(brush)return;
     const r = cv.getBoundingClientRect();
     draft.x = clamp((e.clientX-r.left)/r.width,0,1);
     draft.y = clamp((e.clientY-r.top)/r.height,0,1);
     request++;loading.hidden=true;cv.removeAttribute('aria-busy');
+    if(gradientKind){setGradient();return;}
     if(draft.kind==='people' && segmentation) {
       draft.data=encodeMask(personSelection(segmentation,'people',{x:draft.x,y:draft.y}));
     } else { draft.kind='region'; }
@@ -12450,7 +12636,7 @@ function openSubjectMask(index=0,initialRange=null) {
   };
   const status=$('#mask-status');
   const chooseRange=range=>{
-    request++;loading.hidden=true;cv.removeAttribute('aria-busy');
+    gradientKind='';request++;loading.hidden=true;cv.removeAttribute('aria-busy');
     draft.kind='luma-'+range;draft.data=encodeMask(luminanceMask(pixels,range));
     status.textContent='Luminance range selected. Adjust the local sliders to refine it.';
     for(const b of document.querySelectorAll('[data-luma]'))b.classList.toggle('primary',b.dataset.luma===range);
@@ -12459,7 +12645,7 @@ function openSubjectMask(index=0,initialRange=null) {
   };
   for(const b of document.querySelectorAll('[data-luma]'))b.onclick=()=>chooseRange(b.dataset.luma);
   const choose=async kind=>{
-    const ticket=++request;
+    gradientKind='';const ticket=++request;
     status.textContent='Analyzing people on this device…';
     loading.hidden=false;cv.setAttribute('aria-busy','true');
     try {
@@ -12482,13 +12668,13 @@ function openSubjectMask(index=0,initialRange=null) {
   };
   for(const b of document.querySelectorAll('[data-person]')) b.onclick=()=>choose(b.dataset.person);
   $('#mask-clear').onclick=()=>{
-    loading.hidden=true;cv.removeAttribute('aria-busy');request++;draft.kind='paint';draft.invert=false;$('#mask-invert').checked=false;
+    gradientKind='';loading.hidden=true;cv.removeAttribute('aria-busy');request++;draft.kind='paint';draft.invert=false;$('#mask-invert').checked=false;
     draft.data=encodeMask(new Uint8Array(192*192));setBrush('add');refresh();
     status.textContent='Selection cleared. Paint to add an area.';
   };
-  $('#mask-find').onclick = () => { loading.hidden=true;cv.removeAttribute('aria-busy');request++; draft.kind='region'; Object.assign(draft,seed); status.textContent='Colour region selected.'; refresh(); };
-  $('#mask-tol').oninput = e => { loading.hidden=true;cv.removeAttribute('aria-busy');request++; draft.tolerance = +e.target.value; draft.kind='region'; refresh(); };
-  for(const k of ['shadows','highlights','contrast']) $('#mask-'+k).oninput=e=>{draft[k]=+e.target.value;refreshEffect();};
+  $('#mask-find').onclick = () => { gradientKind='';loading.hidden=true;cv.removeAttribute('aria-busy');request++; draft.kind='region'; Object.assign(draft,seed); status.textContent='Colour region selected.'; refresh(); };
+  $('#mask-tol').oninput = e => { gradientKind='';loading.hidden=true;cv.removeAttribute('aria-busy');request++; draft.tolerance = +e.target.value; draft.kind='region'; refresh(); };
+  for(const k of ['shadows','highlights','contrast','temp','tint','texture','clarity','dehaze']) $('#mask-'+k).oninput=e=>{draft[k]=+e.target.value;refreshEffect();};
   $('#mask-ev').oninput = e => { draft.exposure = +e.target.value; refreshEffect(); };
   $('#mask-sat').oninput = e => { draft.saturation = +e.target.value; refreshEffect(); };
   $('#mask-invert').onchange = e => { draft.invert = e.target.checked; refresh(); };
@@ -12507,7 +12693,7 @@ function openSubjectMask(index=0,initialRange=null) {
   $('#mask-apply').onclick = () => apply(validMask(draft));
   if ($('#mask-remove')) $('#mask-remove').onclick = () => apply(null);
   refresh();
-  if(initialRange)chooseRange(initialRange);else if(!existing) choose('people');
+  if(gradientKind)setGradient();else if(initialRange)chooseRange(initialRange);else if(!existing) choose('people');
 }
 
 const EXPORT_RECIPE_KEY = 'joy.export.recipes.v1';
@@ -12778,3 +12964,122 @@ function openHorizonGuide(sync) {
   draw();update();
 }
 companion=initCompanion({getTheme:()=>currentTheme()==='creation'?creation:{pet:'cat'}});
+
+// Point Color uses a sampled hue, saturation and lightness with a soft range.
+function openPointColor() {
+  if(!state.current||!currentImage)return;
+  const id=state.current,ed=ensureEdit(id),draft={...ed};
+  const source=els.canvas,cv=document.createElement('canvas');
+  const scale=Math.min(1,850/Math.max(source.width,source.height));
+  cv.width=Math.max(1,Math.round(source.width*scale));cv.height=Math.max(1,Math.round(source.height*scale));
+  const ctx=cv.getContext('2d',{willReadFrequently:true});ctx.drawImage(source,0,0,cv.width,cv.height);
+  const original=ctx.getImageData(0,0,cv.width,cv.height);
+  openModal(`<div class="subject-mask-layout"><div class="subject-mask-image"><div class="point-picker-host"></div></div>
+    <div class="subject-mask-controls"><h3>Point Color</h3><p class="mnote">Click a color in the image. The green overlay shows the selected range.</p>
+    <label class="mask-field">Range <input id="point-range" type="range" min="1" max="100" value="${draft.pointRange}"></label>
+    <label class="mask-field"><input id="point-overlay" type="checkbox" checked> Show range</label>
+    <div class="del-actions"><button class="tbtn" id="point-cancel">Cancel</button><button class="tbtn primary" id="point-apply">Use selection</button></div></div></div>`);
+  els.modalBox.querySelector('.point-picker-host').append(cv);cv.className='mask-picker';
+  let picked=!!draft.pointOn;
+  const show=()=>{
+    ctx.putImageData(original,0,0);if(!picked||!$('#point-overlay').checked)return;
+    const im=ctx.createImageData(cv.width,cv.height);im.data.set(original.data);
+    for(let i=0;i<im.data.length;i+=4){
+      const [h,s,l]=rgbHsl(im.data[i],im.data[i+1],im.data[i+2]);
+      const w=pointWeight(h,s,l,draft.pointH/360,draft.pointS/100,draft.pointL/100,draft.pointRange/100)*.6;
+      im.data[i]=im.data[i]*(1-w)+65*w;im.data[i+1]=im.data[i+1]*(1-w)+235*w;im.data[i+2]=im.data[i+2]*(1-w)+130*w;
+    }ctx.putImageData(im,0,0);
+  };
+  cv.onclick=e=>{
+    const r=cv.getBoundingClientRect(),x=clamp(Math.floor((e.clientX-r.left)/r.width*cv.width),0,cv.width-1),
+      y=clamp(Math.floor((e.clientY-r.top)/r.height*cv.height),0,cv.height-1),i=(y*cv.width+x)*4;
+    const [h,s,l]=rgbHsl(original.data[i],original.data[i+1],original.data[i+2]);
+    draft.pointH=h*360;draft.pointS=s*100;draft.pointL=l*100;picked=true;show();
+  };
+  $('#point-range').oninput=e=>{draft.pointRange=+e.target.value;show();};
+  $('#point-overlay').onchange=show;$('#point-cancel').onclick=closeModal;
+  $('#point-apply').onclick=()=>{
+    if(!picked){toast('Click a color first.');return;}
+    const before=cloneEdit(ed);for(const k of ['pointH','pointS','pointL','pointRange'])ed[k]=draft[k];
+    ed.pointOn=1;commitHistory(id,'Point Color',before);saveSoon();syncPanel();scheduleRender();closeModal();
+  };show();
+}
+
+function mountInteractiveHistogram(host) {
+  const details=document.createElement('details');details.className='develop-histogram';
+  details.innerHTML='<summary>Interactive histogram</summary><canvas width="320" height="105" aria-label="Drag tonal regions to adjust light"></canvas><small>Drag a tonal region to adjust it.</small>';
+  host.prepend(details);interactiveHist=details.querySelector('canvas');
+  details.ontoggle=()=>{if(details.open)refreshInteractiveHistogram(true);};
+  let drag=null;
+  const keys=['blacks','shadows','exposure','highlights','whites'];
+  const cv=interactiveHist;
+  cv.onpointerdown=e=>{
+    if(!state.current)return;
+    const r=cv.getBoundingClientRect(),f=clamp((e.clientX-r.left)/r.width,0,.999);
+    const key=keys[Math.floor(f*5)],ed=ensureEdit(state.current);
+    drag={id:state.current,key,x:e.clientX,value:ed[key],before:cloneEdit(ed)};
+    cv.setPointerCapture(e.pointerId);
+  };
+  cv.onpointermove=e=>{
+    if(!drag||state.current!==drag.id)return;
+    const ed=ensureEdit(drag.id),delta=(e.clientX-drag.x)/cv.getBoundingClientRect().width;
+    ed[drag.key]=clamp(drag.value+delta*(drag.key==='exposure'?5:180),drag.key==='exposure'?-2:-100,drag.key==='exposure'?2:100);
+    sliderEls.get(drag.key)?.setValue(ed[drag.key]);saveSoon();scheduleRender();
+  };
+  const end=()=>{if(drag){commitHistory(drag.id,'Interactive histogram',drag.before);drag=null;}};
+  cv.onpointerup=end;cv.onpointercancel=end;
+}
+function refreshInteractiveHistogram(force=false) {
+  const cv=interactiveHist;if(!cv?.isConnected||!cv.parentElement.open)return;
+  const now=performance.now();if(!force&&now-interactiveHistStamp<180)return;interactiveHistStamp=now;
+  const hist=sampleHistogram();if(!hist)return;
+  const ctx=cv.getContext('2d'),w=cv.width,h=cv.height;ctx.clearRect(0,0,w,h);
+  ctx.fillStyle='rgba(128,128,128,.09)';
+  for(let i=0;i<5;i+=2)ctx.fillRect(i*w/5,0,w/5,h);
+  for(const [key,color] of [['r','rgba(255,90,90,.45)'],['g','rgba(90,215,120,.45)'],['b','rgba(95,145,255,.45)']]){
+    const bins=hist[key],max=Math.max(...bins);if(!max)continue;
+    ctx.beginPath();ctx.moveTo(0,h);
+    for(let i=0;i<256;i++)ctx.lineTo(i/255*w,h-Math.pow(bins[i]/max,.55)*(h-5));
+    ctx.lineTo(w,h);ctx.closePath();ctx.fillStyle=color;ctx.fill();
+  }
+}
+
+function openGuidedVertical() {
+  if(!state.current||!currentImage)return;
+  const id=state.current,src=els.canvas,cv=document.createElement('canvas');
+  const k=Math.min(1,800/Math.max(src.width,src.height));
+  cv.width=Math.max(1,Math.round(src.width*k));cv.height=Math.max(1,Math.round(src.height*k));
+  const ctx=cv.getContext('2d');let points=[];
+  openModal(`<div class="subject-mask-layout"><div class="subject-mask-image"><div class="guide-host"></div></div>
+    <div class="subject-mask-controls"><h3>Guided vertical</h3><p class="mnote">Click two points along a building edge that should be vertical. Choose an edge away from the center.</p>
+    <p id="guide-status" role="status">Choose the first point.</p>
+    <div class="del-actions"><button class="tbtn" id="guide-clear">Clear</button><button class="tbtn" id="guide-cancel">Cancel</button>
+    <button class="tbtn primary" id="guide-apply" disabled>Apply</button></div></div></div>`);
+  els.modalBox.querySelector('.guide-host').append(cv);cv.className='mask-picker';
+  const paint=()=>{
+    ctx.drawImage(src,0,0,cv.width,cv.height);ctx.strokeStyle='#50e3b0';ctx.fillStyle='#50e3b0';ctx.lineWidth=3;
+    for(const p of points){ctx.beginPath();ctx.arc(p.x*cv.width,p.y*cv.height,5,0,Math.PI*2);ctx.fill();}
+    if(points.length===2){ctx.beginPath();ctx.moveTo(points[0].x*cv.width,points[0].y*cv.height);
+      ctx.lineTo(points[1].x*cv.width,points[1].y*cv.height);ctx.stroke();}
+  };
+  let value=null;
+  cv.onclick=e=>{
+    if(points.length===2)points=[];
+    const r=cv.getBoundingClientRect();points.push({x:clamp((e.clientX-r.left)/r.width,0,1),y:clamp((e.clientY-r.top)/r.height,0,1)});
+    value=null;
+    if(points.length===2){
+      const dy=points[1].y-points[0].y,dx=points[1].x-points[0].x,offset=(points[0].x+points[1].x)/2-.5;
+      if(Math.abs(dy)>.12&&Math.abs(offset)>.08) value=clamp(Math.round(-dx/dy/(1.6*offset)*100),-75,75);
+    }
+    $('#guide-apply').disabled=value===null;
+    $('#guide-status').textContent=points.length<2?'Choose the second point.':value===null?'Choose a longer edge farther from the center.':'Correction ready. Check the result after applying.';
+    paint();
+  };
+  $('#guide-clear').onclick=()=>{points=[];value=null;$('#guide-apply').disabled=true;$('#guide-status').textContent='Choose the first point.';paint();};
+  $('#guide-cancel').onclick=closeModal;
+  $('#guide-apply').onclick=()=>{
+    if(value===null||state.current!==id)return;
+    const ed=ensureEdit(id),before=cloneEdit(ed);ed.perspV=value;
+    commitHistory(id,'hist.geom',before);saveSoon();syncPanel();scheduleRender();closeModal();
+  };paint();
+}
